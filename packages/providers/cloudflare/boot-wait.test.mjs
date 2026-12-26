@@ -40,6 +40,7 @@ globalThis.fetch = async (url, { body }) => {
   const route = pathname.split("/").at(-1), payload = body && JSON.parse(body);
   appendFileSync(process.env.CALLS, route + "\\n");
   if (unknownToken) return new Response(null, { status: 404 });
+  if (route === "status" && states[0]?.faultStatus) return new Response(states[0].faultStatus, { status: states[0].code });
   if (route === "usage") return Response.json(states[0]);
   if (route === "stopped-turns" && states[0]?.fault) return new Response(states[0].fault, { status: states[0].code });
   if (route === "stopped-turns") return states[0]?.snapshot ? Response.json(states[0].snapshot) : new Response(null, { status: 404 });
@@ -480,5 +481,15 @@ test("usage readback rejects unexpected gap fields and causes before printing", 
     const result = read({ ...gap, ...extra });
     assert.deepEqual([result.status, result.stdout], [1, ""]);
     assert.doesNotMatch(result.stderr, /private/);
+  }
+});
+
+test("status errors before stopped reads keep response text private", () => {
+  for (const key of [id, id.slice(0, 8)]) {
+    for (const [code, faultStatus] of [[409, '{"error":"private"}'], [200, "private"]]) {
+      const result = run({ states: [{ code, faultStatus }] }, ["turns", key]);
+      assert.deepEqual([result.status, result.stdout], [1, ""]);
+      assert.doesNotMatch(result.stderr, /private/);
+    }
   }
 });

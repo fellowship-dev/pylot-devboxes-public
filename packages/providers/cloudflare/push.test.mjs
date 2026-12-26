@@ -43,7 +43,7 @@ if (unpacking) {
 }
 const env = { PATH: process.env.PATH, HOME: process.env.GUEST };
 const log = line => appendFileSync(process.env.CALLS, line + "\\n");
-const execs = new ExecRegistry();
+const execs = new ExecRegistry(seeded ? { newId: () => seeded } : {});
 const start = (argv, timeoutMs = 50000) => execs.start({ argv, cwd: process.env.GUEST, timeoutMs, env });
 let parts = 0, interrupted = false, copied = false;
 function interruptOnce() {
@@ -92,6 +92,7 @@ globalThis.setTimeout = (done, ms, ...rest) => later(done, limits[ms] ?? ms, ...
 AbortSignal.timeout = ms => limit.call(AbortSignal, limits[ms] ?? ms);
 globalThis.fetch = async (url, init) => {
   const pathname = new URL(url).pathname.replace(seeded, first);
+  if (bodiless?.foreign && pathname.endsWith("/abort")) return Response.json({ turnId: crypto.randomUUID(), status: "aborted" });
   if (bodiless && pathname.endsWith("/abort")) init = { ...init, body: undefined };
   if (!pathname.startsWith("/__devbox/")) {
     const kind = init.body ? JSON.parse(init.body).argv?.[4] : "events";
@@ -863,4 +864,11 @@ test("inside git only the ignore rules decide, and a private file named as SOURC
   assert.deepEqual(snapshot(join(guest, "copy")), expected);
   const outside = write(fresh("source"), { ".npmrc": "registry=https://registry.example/\n" });
   assert.equal(push(join(outside, ".npmrc"), "copy").status, 0);
+});
+
+test("cancel rejects another turn's receipt", () => {
+  const turn = crypto.randomUUID();
+  const result = run(["cancel", id, turn], { seeded: turn, seed: ["true"], bodiless: { foreign: true } });
+  assert.deepEqual([result.status, result.stdout], [1, ""]);
+  assert.match(result.stderr, /Invalid cancellation receipt/);
 });

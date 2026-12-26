@@ -239,7 +239,7 @@ async function runTurn(config, provider, box, command, args) {
     const [, , reason] = args; // After "--reason".
     const { turnId, status } = await client.abort(args[0], reason);
     const statuses = ["queued", "running", "done", "failed", "aborted"];
-    if (typeof turnId !== "string" || !uuidPattern.test(turnId) || !statuses.includes(status)) throw new Error("Invalid cancellation receipt");
+    if (turnId !== args[0] || typeof turnId !== "string" || !uuidPattern.test(turnId) || !statuses.includes(status)) throw new Error("Invalid cancellation receipt");
     const turn = { turnId, status };
     let ended = false;
     // The runtime answers before the turn has ended. The stop was accepted, so a
