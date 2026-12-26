@@ -351,9 +351,9 @@ test("one file is sent under the name DEST, and nothing that exists is replaced"
   const guest = write(fresh("guest"), { "taken": "mine\n", "full/file": "mine\n" });
   const before = snapshot(guest);
   for (const dest of ["taken", "full", ".", join(guest, "taken")]) {
-    const result = refused(push(join(source, "tool"), dest, { guest }), /already exists\. (One file as SOURCE can replace it with --replace\. )?DEST was not changed\./);
+    const result = refused(push(join(source, "tool"), dest, { guest }), /already exists\. Choose a new DEST\. (One file as SOURCE can replace it with --replace\. )?DEST was not changed\./);
     assert.deepEqual(result.calls, ["status", "status", "open"]);
-    refused(push(source, dest, { guest }), /already exists/);
+    refused(push(source, dest, { guest }), /already exists\. Choose a new DEST/);
   }
   assert.deepEqual(snapshot(guest), before);
   const sent = push(join(source, "tool"), "renamed", { guest });
@@ -369,10 +369,10 @@ test("--replace updates one file in place, whole or not at all, and nothing else
   symlinkSync("kept", join(guest, "app/link"));
   const before = snapshot(guest);
   // Refused as a new file, with the way to do it.
-  refused(push(join(source, "tool"), "app/tool", { guest }), /app\/tool already exists\. One file as SOURCE can replace it with --replace\. DEST was not changed\.\n$/);
+  refused(push(join(source, "tool"), "app/tool", { guest }), /app\/tool already exists\. Choose a new DEST\. One file as SOURCE can replace it with --replace\. DEST was not changed\.\n$/);
   for (const dest of ["app", "app/link", "."])
-    refused(push(join(source, "tool"), dest, { guest, flags }), /is not a regular file, so --replace leaves it alone\. DEST was not changed\.\n$/);
-  sentNothing(refused(push(source, "app/tool", { guest, flags }), /--replace needs one file as SOURCE/));
+    refused(push(join(source, "tool"), dest, { guest, flags }), /is not a regular file, so --replace leaves it alone\. Choose a new DEST\. DEST was not changed\.\n$/);
+  sentNothing(refused(push(source, "app/tool", { guest, flags }), /--replace needs one file as SOURCE\. Use a new DEST without --replace/));
   for (const script of [{ fail: 2 }, { damage: true }, { interrupt: "part" }])
     refused(push(join(source, "big.bin"), "app/tool", { guest, flags, ...script }), /DEST was not changed\.\n$/);
   // Something else removed the parts, for example "git clean". An old DEST is not a success.
@@ -422,7 +422,7 @@ test("a step whose answer is lost is sent again without harm", () => {
     assert.deepEqual([readdirSync(guest), snapshot(join(guest, "copy"))], [["copy"], snapshot(source)], JSON.stringify(script));
   }
   // Somebody else makes DEST before the last step, whose first answer is lost.
-  const taken = refused(push(source, "copy", { appear: "copy", cut: { close: 1 } }), /copy already exists\. One file as SOURCE can replace it with --replace\. DEST was not changed\.\n$/);
+  const taken = refused(push(source, "copy", { appear: "copy", cut: { close: 1 } }), /copy already exists\. Choose a new DEST\. One file as SOURCE can replace it with --replace\. DEST was not changed\.\n$/);
   assert.deepEqual([readdirSync(taken.guest), readFileSync(join(taken.guest, "copy"), "utf8")], [["copy"], "theirs\n"]);
   assert.equal(taken.calls.filter(step => step === "close").length, 2);
   const { guest, calls } = refused(push(source, "copy", { cut: { part: 99 } }), /failed \(ECONNRESET\)\. This is not an answer from the Worker\. DEST was not changed\.\n$/);
@@ -453,9 +453,9 @@ test("a source over a limit or too long for the lease is refused before anything
   const source = fresh("source");
   writeFileSync(join(source, "sparse"), "");
   truncateSync(join(source, "sparse"), 101 * 1024 * 1024);
-  sentNothing(refused(push(source, "copy"), /more than 100 MiB of files/));
+  sentNothing(refused(push(source, "copy"), /more than 100 MiB of files.*smaller sources.*separate destinations/));
   writeFileSync(join(source, "sparse"), randomBytes(21 * 1024 * 1024));
-  sentNothing(refused(push(source, "copy"), /is 21\.0 MiB compressed\. The limit of one push is 20 MiB/));
+  sentNothing(refused(push(source, "copy"), /is 21\.0 MiB compressed\. The limit of one push is 20 MiB.*smaller sources.*separate destinations/));
   writeFileSync(join(source, "sparse"), "small");
   sentNothing(refused(push(source, "copy", { states: [{ state: "ready", remainingSeconds: 5 }] }), /Nothing was sent.* 12 seconds of lease and 5 remain/));
   assert.deepEqual(refused(run(["push", id, source]), /Use push <id> SOURCE DEST/).calls, []);

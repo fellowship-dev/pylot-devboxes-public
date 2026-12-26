@@ -106,8 +106,10 @@ function refusePrivate(root) {
     (more > 0 ? " and " + more + " more" : "") + ", which may be private. Use a directory without " + (found.length > 1 ? "them" : "it") + ". " + gitAdvice);
 }
 
+const sizeAdvice = ". Push smaller sources to separate destinations";
+
 function tooLarge(bytes) {
-  if (bytes > MAX_BYTES) throw new Error("SOURCE has more than " + MAX_BYTES / MiB + " MiB of files, the limit of one push");
+  if (bytes > MAX_BYTES) throw new Error("SOURCE has more than " + MAX_BYTES / MiB + " MiB of files, the limit of one push" + sizeAdvice);
 }
 
 function fromDisk(source) {
@@ -172,11 +174,11 @@ export function pack({ source, ref, commit, replace }) {
   const files = packed.entries.filter(({ content, link }) => content || link !== undefined).length;
   if (!files) throw new Error("SOURCE has no files to send. In a git repository, ignored files are left out");
   if (commit && packed.entries[0].content) throw new Error("--commit needs a directory as SOURCE");
-  if (replace && !packed.entries[0].content) throw new Error("--replace needs one file as SOURCE");
+  if (replace && !packed.entries[0].content) throw new Error("--replace needs one file as SOURCE. Use a new DEST without --replace");
   const list = packed.entries.map(({ content, ...entry }) => ({ ...entry, size: content?.length }));
   const data = gzipSync(Buffer.concat([Buffer.from(JSON.stringify(list) + "\n"), ...contents]));
   if (data.length > MAX_PACKED) {
-    throw new Error("SOURCE is " + (data.length / MiB).toFixed(1) + " MiB compressed. The limit of one push is " + MAX_PACKED / MiB + " MiB");
+    throw new Error("SOURCE is " + (data.length / MiB).toFixed(1) + " MiB compressed. The limit of one push is " + MAX_PACKED / MiB + " MiB" + sizeAdvice);
   }
   const parts = Math.ceil(data.length / PART_BYTES);
   return { data, files, replace: replace && sha256(contents[0]),
@@ -195,8 +197,8 @@ function pylotPush(step, ...args) {
   const pause = () => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
   const free = (dest, replace) => {
     const found = fs.lstatSync(dest, { throwIfNoEntry: false });
-    if (found && !replace) throw new Error(dest + " already exists" + (found.isFile() ? ". One file as SOURCE can replace it with --replace" : ""));
-    if (found && !found.isFile()) throw new Error(dest + " is not a regular file, so --replace leaves it alone");
+    if (found && !replace) throw new Error(dest + " already exists. Choose a new DEST" + (found.isFile() ? ". One file as SOURCE can replace it with --replace" : ""));
+    if (found && !found.isFile()) throw new Error(dest + " is not a regular file, so --replace leaves it alone. Choose a new DEST");
   };
   const steps = {
     // Work beside DEST, or in its nearest parent that exists, so that the last

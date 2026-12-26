@@ -39,6 +39,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, 
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { parsePack } from "./npm-pack.mjs";
 import { probeMcp } from "./mcp-probe.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -222,7 +223,7 @@ async function pack() {
   // 3. pack ----------------------------------------------------------------
   const dest = outDir ?? join(work, "out");
   mkdirSync(dest, { recursive: true });
-  const packed = JSON.parse(sh("npm", ["pack", "--json", "--pack-destination", dest], { cwd: stage }))[0];
+  const packed = parsePack(sh("npm", ["pack", "--json", "--pack-destination", dest], { cwd: stage }));
   const tarball = join(dest, packed.filename);
   log(`> packed ${tarball} (${(packed.size / 1024).toFixed(0)} KiB, ${packed.entryCount} files)`);
 
@@ -460,7 +461,7 @@ function writeJson(p, v) {
 
 /** Copy exactly the files `npm pack` would publish for a workspace package (honours "files"). */
 function copyPackFiles(pkgDir, dest) {
-  const [info] = JSON.parse(sh("npm", ["pack", "--dry-run", "--json", "--ignore-scripts"], { cwd: pkgDir }));
+  const info = parsePack(sh("npm", ["pack", "--dry-run", "--json", "--ignore-scripts"], { cwd: pkgDir }));
   for (const { path } of info.files) {
     if (path === "package.json") continue; // rewritten by the caller
     mkdirSync(dirname(join(dest, path)), { recursive: true });

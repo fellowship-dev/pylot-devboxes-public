@@ -2,7 +2,7 @@
 name: pylot-cli
 description: Operate self-hosted devboxes with pylot-cli on either route. On AWS Lambda MicroVMs, use the pylot MCP tools when the host has them and the `pylot devbox` CLI otherwise. On Cloudflare Containers, use `pylot devbox --provider cloudflare`, which is a different command set and copies local files into a box with `push`. Use to build an image, boot a devbox, prompt the coding agent inside it, read results and logs, browse an app port, open a PR, and suspend, resume or tear it down. For writing or fixing an AWS recipe, use the devbox-recipe skill.
 metadata:
-  version: 2.21.0
+  version: 2.22.0
 ---
 
 # pylot-cli: operating devboxes
@@ -151,7 +151,8 @@ pylot devbox --provider cloudflare status "$id" --json        # proof: "state": 
   repository, for tools that need one. DEST names the copy itself, is relative
   to the checkout and must not exist. After you edit a file, `push ID FILE DEST --replace`
   updates that one file in place (2.14.0 or newer). For a new version of a
-  directory use another DEST, or remove the old one with `exec`. Limits: 100 MiB of files, 20 MiB compressed.
+  directory choose a new DEST. Each push allows 100 MiB of files and 20 MiB
+  compressed. For a large tree, push smaller subdirectories to separate destinations.
   A failed push exits 1 and leaves no part of DEST.
 - **Files from the box: `pull ID SOURCE DEST [--replace]`** (a client at
   2.15.0 or newer): a report, a build, a screenshot, one file or a directory,
@@ -214,7 +215,8 @@ pylot devbox --provider cloudflare status "$id" --json        # proof: "state": 
   instead: the runtime cleans up the process group when the exec ends. If that
   process's output is redirected, only a runtime at 2.16.0 or newer tells you so, and
   most Workers run an older one: do not take silence for success.
-- **`wait ID TURN`** follows one turn until it ends or the lease does. For a
+- **`wait ID TURN`** follows one turn until it ends or the lease does. It takes no
+  `--timeout`. Find the turn ID with `turns ID` and run `wait ID TURN` again. For a
   command it exits with the command's exit code; for a model turn 0 when done,
   1 otherwise. If the stream closes early it says so: run it again. Each `wait`
   prints the output from the start. Ctrl-C on `exec`, `prompt` or `wait` does
