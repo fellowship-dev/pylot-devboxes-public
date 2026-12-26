@@ -714,7 +714,12 @@ export class PonyDevbox extends DurableObject {
     const cause = await this.endCause(reason);
     const data = await this.ctx.storage.get("record");
     const snapshot = cause === "operator_stop" || cause === "lease_expired" ? await this.captureTurns(data) : undefined;
-    if (this.ctx.container.running) await this.ctx.container.destroy("Pylot devbox stopped");
+    if (this.ctx.container.running) {
+      await this.ctx.container.destroy("Pylot devbox stopped");
+      // A late observation of an already-dead box also displays lease_expired
+      // in status. Only a lease alarm that stopped a live box proves it.
+      if (cause === "lease_expired") await this.ctx.storage.put("leaseStopObserved", true);
+    }
     if (cause) await this.ctx.storage.put("endReason", cause);
     await this.ctx.storage.put("stopped", true);
     await this.ctx.storage.delete("githubToken");
@@ -722,7 +727,10 @@ export class PonyDevbox extends DurableObject {
       await this.ctx.storage.put("record", { record: data.record, recipe: data.recipe });
       await inventory(this.env).stop(data.record.id, cause,
         cause === "container_exited" ? await this.ctx.storage.get("bootExit") : undefined, snapshot);
-      if (agentProfile(data.recipe.profile)) await inventory(this.env).usage("stop", data.record.id, cause);
+      if (agentProfile(data.recipe.profile)) {
+        const observed = cause !== "lease_expired" || await this.ctx.storage.get("leaseStopObserved");
+        await inventory(this.env).usage("stop", data.record.id, observed ? cause : undefined);
+      }
     }
   }
 

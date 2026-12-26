@@ -1,5 +1,5 @@
 import { setTimeout as sleep } from "node:timers/promises";
-import { boundedText, SNAPSHOT_LIMIT, turnSnapshot, uuidPattern, validAccount, validTurnId, validWindow } from "./usage.mjs";
+import { boundedText, SNAPSHOT_LIMIT, turnSnapshot, uuidPattern, validUsageGap, validAccount, validTurnId, validWindow } from "./usage.mjs";
 
 function publicBuild(row, recipe, expectedId) {
   if (!row || row.recipe !== recipe || !uuidPattern.test(row.buildId) || (expectedId && row.buildId !== expectedId) ||
@@ -155,6 +155,12 @@ export class CloudflareProvider {
       return result;
     }
     if (response.status === 404 && allowMissing) return undefined;
+    if (route === "stopped-turns" || route.startsWith("usage?")) {
+      if (!response.ok) throw new Error("Cloudflare read failed (HTTP " + response.status + ")");
+      const result = await response.json().catch(() => null);
+      if (!result || typeof result !== "object") throw new Error("Invalid Cloudflare response");
+      return result;
+    }
     if (response.status === 404 && ALWAYS_SERVED.has(route)) {
       throw Object.assign(new Error("The Worker did not accept this operator token, or the origin is wrong. Check the origin in the profile, and that the token in " +
         (this.#bindingsFile ?? "the bindings file") + " is bound on the Worker."), { refused: true });
@@ -258,6 +264,7 @@ export class CloudflareProvider {
         result.namespace !== "pylot-cloudflare" || result.region !== "global" || result.since !== since || result.until !== until) {
       throw new Error("Unexpected Cloudflare usage scope");
     }
+    if (!Array.isArray(result.gaps) || !result.gaps.every(validUsageGap)) throw new Error("Invalid Cloudflare usage gaps");
     return result;
   }
 

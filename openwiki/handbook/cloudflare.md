@@ -1018,7 +1018,9 @@ report appears as missing, then interrupted after shutdown or expiry.
 From Worker 2.21.0, an interrupted gap can include the observed box
 `endReason` (`operator_stop`, `lease_expired`, `container_exited` or
 `start_failed`). It describes the box. It does not establish why delivery
-failed. Elapsed time alone supplies no cause. Older gaps remain valid.
+failed. If the container was already gone when first seen after expiry,
+status can display `lease_expired` while the gap omits the cause. Older
+gaps remain valid.
 The pinned 2.8.0 runtime sends reports asynchronously, so immediate teardown
 can interrupt delivery. The Worker passes `DEVBOX_DURABLE_USAGE=1` when
 accounting is enabled, but the pinned runtime does not implement that flag.

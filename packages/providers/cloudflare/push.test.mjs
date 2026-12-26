@@ -72,7 +72,7 @@ const runtime = {
     if (step === lost) throw new Error("the answer is lost");
     return { turnId, status };
   },
-  abort: (id, reason) => (log("abort"), execs.abort(id, reason)), turn: id => bodiless ? { ...execs.get(id), abortReason: undefined, abortPhase: undefined } : execs.get(id), turns: () => execs.list(), subscribe: (id, listener) => execs.subscribe(id, listener),
+  abort: (id, reason) => (log("abort"), execs.abort(id, reason)), turn: id => bodiless ? { ...execs.get(id), abortReason: bodiless.reason, abortPhase: bodiless.phase } : execs.get(id), turns: () => execs.list(), subscribe: (id, listener) => execs.subscribe(id, listener),
 };
 // A test that needs the turn of \`seed\` names it \`seeded\`.
 const first = seed && start(seed).id;
@@ -779,6 +779,7 @@ test("cancel --reason records the reason, and refuses an unknown one before it a
   const turn = "11111111-1111-4111-8111-111111111111", script = { seeded: turn, seed: ["sleep", "30"] };
   const given = run(["cancel", id, turn, "--reason", "superseded"], script);
   assert.deepEqual([given.status, JSON.parse(given.stdout).status, given.stderr], [0, "aborted", ""]);
+  assert.deepEqual(JSON.parse(given.stdout), { turnId: given.ended.id, status: "aborted", abortReason: "superseded", abortPhase: "running" });
   const { abortReason, abortPhase } = given.ended;
   assert.deepEqual([abortReason, abortPhase], ["superseded", "running"]);
   assert.equal(run(["cancel", id, turn], script).ended.abortReason, "unspecified");
@@ -790,6 +791,9 @@ test("cancel --reason records the reason, and refuses an unknown one before it a
     assert.match(run(["cancel", id, turn, ...args]).stderr, /Unsupported command or arguments/);
   }
   // A runtime from before reasons ignores the body.
+  const hostile = run(["cancel", id, turn, "--reason", "superseded"], { ...script, bodiless: { reason: "private", phase: "private" } });
+  assert.deepEqual(JSON.parse(hostile.stdout), { turnId: hostile.ended.id, status: "aborted" });
+  assert.doesNotMatch(hostile.stderr, /private/);
   const older = run(["cancel", id, turn, "--reason", "superseded"], { ...script, bodiless: true });
   assert.deepEqual([older.status, JSON.parse(older.stdout).status], [0, "aborted"], older.stderr);
   assert.equal(older.stderr, "The box did not record the reason: its runtime is older than cancel reasons.\n");

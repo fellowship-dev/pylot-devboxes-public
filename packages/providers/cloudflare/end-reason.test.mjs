@@ -605,3 +605,25 @@ test("runtime, down and provider preserve finished model and exec facts without 
     { id: exec.id, kind: "exec", status: "done", exitCode: 9, startedAt: exec.startedAt, finishedAt: exec.finishedAt },
   ] });
 });
+
+test("a container first seen dead after expiry supplies no inferred usage cause, even on retry", async t => {
+  const { up, tick, box, container, status, down, env, registry, row } = fixture(t);
+  env.PYLOT_USAGE_ACCOUNT = "preview";
+  const since = now();
+  const id = await up(), live = await up();
+  for (const target of [id, live]) {
+    const data = await box(target).ctx.storage.get("record");
+    data.recipe.profile = "claude";
+    await box(target).ctx.storage.put("record", data);
+    registry.usage("begin", await row(target), target);
+  }
+  tick(LEASE);
+  container(id).running = false;
+  assert.equal((await status(id)).endReason, "lease_expired");
+  await down(id);
+  await box(live).alarm();
+  tick(1);
+  const gaps = registry.usage("read", { since, until: now() }).gaps;
+  assert.deepEqual(gaps.find(g => g.devboxId === id), { devboxId: id, turnId: null, reason: "interrupted" });
+  assert.equal(gaps.find(g => g.devboxId === live).endReason, "lease_expired");
+});

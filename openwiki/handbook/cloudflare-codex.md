@@ -45,6 +45,10 @@ The companion never retries it as a plain prompt.
 
 To stop work, run `pylot-cloudflare devbox cancel "$id" "$turn"` and
 inspect the final status with `turns`. Cancellation leaves the box running.
+From 2.21.0, when `cancel` reads a settled aborted turn, its JSON also
+includes the recorded `abortReason` and `abortPhase` when available. A
+response that already says `aborted` can arrive before that extra read is
+needed. Use `turns` to check the fields in that case.
 
 With a client newer than 2.18.0, add `--reason` to say why: `caller_cancel`,
 `superseded`, `client_timeout`, `operator_stop` or `other`. The client refuses

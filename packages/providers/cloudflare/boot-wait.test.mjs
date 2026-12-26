@@ -40,6 +40,8 @@ globalThis.fetch = async (url, { body }) => {
   const route = pathname.split("/").at(-1), payload = body && JSON.parse(body);
   appendFileSync(process.env.CALLS, route + "\\n");
   if (unknownToken) return new Response(null, { status: 404 });
+  if (route === "usage") return Response.json(states[0]);
+  if (route === "stopped-turns" && states[0]?.fault) return new Response(states[0].fault, { status: states[0].code });
   if (route === "stopped-turns") return states[0]?.snapshot ? Response.json(states[0].snapshot) : new Response(null, { status: 404 });
   if (route === "recipes") return Response.json({ version, recipes });
   if (route === "status" && !searchParams.has("id"))
@@ -441,5 +443,42 @@ test("turns prints the marked snapshot after down", () => {
     const refused = run({ states: [{ state: "terminated", snapshot: bad }] }, ["turns", id]);
     assert.deepEqual([refused.status, refused.stdout], [1, ""]);
     assert.doesNotMatch(refused.stderr, /private/);
+  }
+});
+
+test("stopped read refuses a foreign status ID or untrusted end reason before lookup", () => {
+  for (const key of [id, id.slice(0, 8)]) {
+    for (const fields of [{ id: crypto.randomUUID() }, { id: [id] }, { id: id.slice(0, 12) }, { endReason: "private" }]) {
+      const state = { state: "terminated", ...fields, snapshot: { devboxId: fields.id ?? id, contentFree: true, turns: [] } };
+      const result = run({ states: [state] }, ["turns", key]);
+      assert.deepEqual([result.calls, result.status, result.stdout], [["status"], 1, ""]);
+      assert.doesNotMatch(result.stderr, /private/);
+    }
+  }
+});
+
+test("stopped read never forwards control errors or parser diagnostics", () => {
+  for (const [code, fault] of [[409, '{"error":"private"}'], [200, 'private']]) {
+    const result = run({ states: [{ state: "terminated", code, fault }] }, ["turns", id]);
+    assert.deepEqual([result.status, result.stdout], [1, ""]);
+    assert.doesNotMatch(result.stderr, /private/);
+  }
+});
+
+test("usage readback rejects unexpected gap fields and causes before printing", () => {
+  const since = "2026-01-01T00:00:00.000Z", until = "2026-01-02T00:00:00.000Z";
+  const args = ["usage", "--turns", "--account", "sample", "--since", since, "--until", until, "--json"];
+  const read = gap => run({ states: [{ schema: "pylot.usage.v1", provider: "cloudflare", account: "sample",
+    namespace: "pylot-cloudflare", region: "global", since, until, observedAt: until, retainedFrom: since,
+    turns: [], complete: false, gaps: [gap] }] }, args);
+  const gap = { devboxId: id, turnId: null, reason: "interrupted" };
+  for (const valid of [gap, { ...gap, endReason: "operator_stop" }]) {
+    assert.deepEqual(JSON.parse(read(valid).stdout).gaps, [valid]);
+  }
+  for (const extra of [{ endReason: "private" }, { note: "private" }, { reason: "private" }, { turnId: ["private"] },
+    { devboxId: null, endReason: "lease_expired" }, { reason: "missing", endReason: "operator_stop" }]) {
+    const result = read({ ...gap, ...extra });
+    assert.deepEqual([result.status, result.stdout], [1, ""]);
+    assert.doesNotMatch(result.stderr, /private/);
   }
 });

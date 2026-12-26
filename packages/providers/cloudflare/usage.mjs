@@ -63,6 +63,14 @@ export async function boundedText(message, limit) {
 
 export const endReasons = ["operator_stop", "lease_expired", "container_exited", "start_failed"];
 export const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const gapReasons = ["expired", "unavailable", "conflict", "unverified", "missing", "interrupted", "unsupported", "partial"];
+export function validUsageGap(gap) {
+  return gap && Object.keys(gap).every(k => ["devboxId", "turnId", "reason", "endReason"].includes(k)) &&
+    (gap.devboxId === null || validAccount(gap.devboxId)) && (gap.turnId === null || validAccount(gap.turnId)) &&
+    gapReasons.includes(gap.reason) && (gap.endReason === undefined ||
+      (gap.reason === "interrupted" && gap.devboxId !== null && endReasons.includes(gap.endReason)));
+}
+
 const snapshotFields = new Set(["id", "kind", "status", "startedAt", "finishedAt", "exitCode", "errorClass", "abortReason", "abortPhase"]);
 
 // The guest can supply arbitrary JSON. Check every value before storage and
