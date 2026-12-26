@@ -110,18 +110,20 @@ test("restore is single-flight with sticky success and sticky failure", async ()
 
 // Execute the emitted Node source with in-memory OS adapters. No guest
 // processes, Docker daemon or Worker binding are involved.
-async function simulate(role, { diskRevision = revision, broken } = {}) {
+async function simulate(role, { diskRevision = revision, broken, directory } = {}) {
   const events = [];
   let handler;
+  const name = broken === "audit" ? ".env" : directory;
   const command = guestCommand(role, revision);
   const source = command.split("\n").slice(1, -1).join("\n");
   const adapters = {
     "node:fs": {
       readFileSync: () => diskRevision,
       readdirSync: dir => {
+        if (name && dir === "/" + name) return [];
         assert.equal(dir, "/");
         events.push("audit");
-        return broken === "audit" ? [{ name: ".env" }] : [];
+        return name ? [{ name, isDirectory: () => true }] : [];
       },
     },
     "node:child_process": {
@@ -155,6 +157,13 @@ async function simulate(role, { diskRevision = revision, broken } = {}) {
   });
   return { events, handler };
 }
+
+test("serialized builder rejects private names but accepts similar names", async () => {
+  for (const directory of ["id_ecdsa", ".pypirc", ".docker", ".kube", ".ENVRC", "id_ecdsa.pub"]) {
+    const { events } = await simulate("builder", { directory });
+    assert.equal(events.at(-1), directory === "id_ecdsa.pub" ? "listen:8081" : "exit:1", directory);
+  }
+});
 
 test("builder audits before signaling and verifier B stops independently", async () => {
   const builder = await simulate("builder");

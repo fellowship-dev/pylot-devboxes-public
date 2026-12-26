@@ -1,6 +1,6 @@
 // Names that may hold a login or a key: one list, for the audit below and for
 // push.mjs on the operator's machine.
-export const PRIVATE_NAMES = /^(?:\.git|\.ssh|\.aws|\.gnupg|\.claude|\.codex|\.env(?:\..*)?|\.netrc|\.npmrc|\.git-credentials|\.pgpass|application\.yml|master\.key|credentials\.json|id_rsa|id_ed25519|postmaster\.pid)$/i;
+export const PRIVATE_NAMES = /^(?:\.git|\.ssh|\.aws|\.gnupg|\.claude|\.codex|\.env(?:\..*)?|\.netrc|\.npmrc|\.git-credentials|\.pgpass|application\.yml|master\.key|credentials\.json|\.docker|\.kube|\.pypirc|\.envrc|id_ecdsa|id_rsa|id_ed25519|postmaster\.pid)$/i;
 
 // Standalone functions serialized into the guest command. The Worker itself
 // never imports Node's filesystem, HTTP or child-process modules.

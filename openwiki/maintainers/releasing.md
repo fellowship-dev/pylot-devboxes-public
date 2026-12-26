@@ -44,6 +44,13 @@ and the digest recorded during acceptance. Tag that head. After publishing,
 compare the GitHub and npm downloads against the same digest before
 publishing a security advisory.
 
+For 2.20.0, upgrade every Cloudflare client first. Only the sending
+client checks local directories. Then deploy the matching Worker and
+runtime together. The serialized guest audit changes the build fingerprint.
+For recipes with baking enabled, rebuild and verify before relying on the
+new audit. An older snapshot has not passed it. Recipes without baking
+need no rebuild.
+
 For 2.19.0, deploy the Cloudflare Worker and guest runtime together.
 A Worker at 2.18.0 or earlier rejects cancellation reports from the new
 runtime. Follow the [Cloudflare handbook](../handbook/cloudflare.md)
