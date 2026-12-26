@@ -530,13 +530,14 @@ test("down takes a bounded content-free snapshot scoped to the stopped box and o
   const turns = [model, exec, queued];
   let route;
   container(id).getTcpPort = () => ({ fetch: async (url, init) => {
-    route = [url, init.headers.authorization, container(id).running];
+    route = [url, init.headers.authorization === "Bearer " + data.access.runtime, container(id).running, init.redirect];
+    if (init.redirect !== "manual") throw new TypeError("Expected manual redirects");
     return Response.json({ devboxId: id, turns });
   } });
   const read = (devbox = id, key) => call("stopped-turns", { id: devbox }, key);
   assert.equal((await read()).http, 404);
   await down(id);
-  assert.deepEqual(route, ["http://container/v1/turn-snapshot", "Bearer " + data.access.runtime, true]);
+  assert.deepEqual(route, ["http://container/v1/turn-snapshot", true, true, "manual"]);
   await down(id);
   await down(other);
   restart();
@@ -552,6 +553,23 @@ test("down takes a bounded content-free snapshot scoped to the stopped box and o
   tick(1);
   assert.equal((await read()).http, 404);
   await up();
+  assert.equal(storage.sql.exec("SELECT * FROM stopped_turns").length, 0);
+});
+
+test("down refuses a snapshot redirect without following it or saving its body", async t => {
+  const storage = registryStorage();
+  const { call, up, down, container } = fixture(t, storage);
+  const id = await up();
+  const requests = [];
+  const turn = { id: crypto.randomUUID(), kind: "exec", startedAt: now(), finishedAt: now(), status: "done", exitCode: 0 };
+  container(id).getTcpPort = () => ({ fetch: async (url, init) => {
+    requests.push([url, init.redirect]);
+    return Response.json({ devboxId: id, turns: [turn] }, { status: 302, headers: { location: "https://other.invalid/" } });
+  } });
+  await down(id);
+  assert.deepEqual(requests, [["http://container/v1/turn-snapshot", "manual"]]);
+  assert.equal(container(id).running, false);
+  assert.equal((await call("stopped-turns", { id })).http, 404);
   assert.equal(storage.sql.exec("SELECT * FROM stopped_turns").length, 0);
 });
 

@@ -700,7 +700,7 @@ export class PonyDevbox extends DurableObject {
     if (!data?.access?.runtime || !this.ctx.container.running) return;
     try {
       const response = await this.ctx.container.getTcpPort(RUNTIME_CHECK.port).fetch("http://container/v1/turn-snapshot", {
-        headers: { authorization: "Bearer " + data.access.runtime }, redirect: "error", signal: AbortSignal.timeout(2000),
+        headers: { authorization: "Bearer " + data.access.runtime }, redirect: "manual", signal: AbortSignal.timeout(2000),
       });
       if (!response.ok) return;
       const text = await boundedText(response, SNAPSHOT_LIMIT);
