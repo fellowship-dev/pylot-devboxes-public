@@ -160,6 +160,19 @@ export async function* parseSse(chunks: AsyncIterable<Uint8Array | string>, opts
 
 const EVENT_TYPES = new Set(["session", "text", "tool_use", "tool_result", "usage", "warning", "error", "done"]);
 
+/** Keepalive comments, skipped junk, or one parsed JSON object. Arrays stay objects, as before. */
+function ssePayload(m: SseMessage): { kind: "keepalive" } | { kind: "skip" } | { kind: "data"; event: string; id?: string; value: unknown } {
+  if (m.comment !== undefined) return { kind: "keepalive" };
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(m.data);
+  } catch {
+    return { kind: "skip" };
+  }
+  if (!parsed || typeof parsed !== "object") return { kind: "skip" };
+  return { kind: "data", event: m.event, id: m.id, value: parsed };
+}
+
 /**
  * Map SSE messages to stream items per the TurnStream framing in core:
  * one `data:` HarnessEvent per message, then `event: end` with a TurnEnd.
@@ -167,24 +180,19 @@ const EVENT_TYPES = new Set(["session", "text", "tool_use", "tool_result", "usag
  */
 export async function* turnStream(messages: AsyncIterable<SseMessage>): AsyncGenerator<TurnStreamItem> {
   for await (const m of messages) {
-    if (m.comment !== undefined) {
+    const payload = ssePayload(m);
+    if (payload.kind === "keepalive") {
       yield { kind: "keepalive" };
       continue;
     }
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(m.data);
-    } catch {
-      continue;
-    }
-    if (!parsed || typeof parsed !== "object") continue;
-    if (m.event === TURN_STREAM_END_EVENT) {
-      yield { kind: "end", end: parsed as TurnEnd };
+    if (payload.kind === "skip") continue;
+    if (payload.event === TURN_STREAM_END_EVENT) {
+      yield { kind: "end", end: payload.value as TurnEnd };
       return;
     }
-    if (!EVENT_TYPES.has((parsed as { type?: string }).type ?? "")) continue;
-    const id = m.id !== undefined && /^\d+$/.test(m.id) ? Number(m.id) : undefined;
-    yield { kind: "event", ...(id !== undefined ? { id } : {}), event: parsed as HarnessEvent };
+    if (!EVENT_TYPES.has((payload.value as { type?: string }).type ?? "")) continue;
+    const id = payload.id !== undefined && /^\d+$/.test(payload.id) ? Number(payload.id) : undefined;
+    yield { kind: "event", ...(id !== undefined ? { id } : {}), event: payload.value as HarnessEvent };
   }
 }
 
@@ -193,24 +201,19 @@ const FRAME_TYPES = new Set(["turn.start", "turn.event", "turn.end"]);
 /** Map SSE messages to devbox stream items per the DevboxStream framing in core; malformed payloads are skipped. */
 export async function* devboxStream(messages: AsyncIterable<SseMessage>): AsyncGenerator<DevboxStreamItem> {
   for await (const m of messages) {
-    if (m.comment !== undefined) {
+    const payload = ssePayload(m);
+    if (payload.kind === "keepalive") {
       yield { kind: "keepalive" };
       continue;
     }
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(m.data);
-    } catch {
-      continue;
-    }
-    if (!parsed || typeof parsed !== "object") continue;
-    const p = parsed as Record<string, unknown>;
-    if (m.event === STREAM_GAP_EVENT) {
-      if (typeof p.after === "number" && typeof p.oldest === "number" && Array.isArray(p.turnIds)) yield { kind: "gap", gap: parsed as StreamGap };
-    } else if (m.event === STREAM_IDLE_EVENT) {
-      if (typeof p.seq === "number") yield { kind: "idle", idle: parsed as StreamIdle };
-    } else if (m.event === "message" && typeof p.seq === "number" && typeof p.turnId === "string" && FRAME_TYPES.has(p.type as string)) {
-      yield { kind: "frame", frame: parsed as StreamFrame };
+    if (payload.kind === "skip") continue;
+    const p = payload.value as Record<string, unknown>;
+    if (payload.event === STREAM_GAP_EVENT) {
+      if (typeof p.after === "number" && typeof p.oldest === "number" && Array.isArray(p.turnIds)) yield { kind: "gap", gap: payload.value as StreamGap };
+    } else if (payload.event === STREAM_IDLE_EVENT) {
+      if (typeof p.seq === "number") yield { kind: "idle", idle: payload.value as StreamIdle };
+    } else if (payload.event === "message" && typeof p.seq === "number" && typeof p.turnId === "string" && FRAME_TYPES.has(p.type as string)) {
+      yield { kind: "frame", frame: payload.value as StreamFrame };
     }
   }
 }
@@ -305,33 +308,31 @@ export function httpRuntimeClient(endpoint: DevboxEndpoint, fetchImpl: typeof fe
     turn: (turnId) => call<Turn>("GET", RUNTIME_ROUTES.turn(turnId)),
     abort: async (turnId, reason) =>
       call<PromptResponse>("POST", RUNTIME_ROUTES.abort(turnId), reason === undefined ? undefined : ({ reason: checkAbortReason(reason) } satisfies AbortRequest)),
-    async *events(turnId, { signal, lastEventId } = {}) {
+    async *events(turnId, opts = {}) {
       const path = RUNTIME_ROUTES.events(turnId);
-      const res = await fetchUntilAborted(
-        fetchImpl(base + path, {
-          redirect: "error",
-          headers: { ...ordinaryHeaders, accept: "text/event-stream", ...(lastEventId !== undefined ? { "last-event-id": String(lastEventId) } : {}) },
-          ...(signal ? { signal } : {}),
-        }),
-        signal,
-      );
-      if (!res.ok || !res.body) throw new RuntimeHttpError(res.status, path, await res.text().catch(() => ""));
+      const { body } = await openSse(path, opts);
       yield { kind: "open" };
-      yield* turnStream(parseSse(bodyChunks(res.body, signal), { comments: true }));
+      yield* turnStream(parseSse(bodyChunks(body, opts.signal), { comments: true }));
     },
-    async *stream({ signal, lastEventId } = {}) {
+    async *stream(opts = {}) {
       const path = RUNTIME_ROUTES.stream;
-      const res = await fetchUntilAborted(
-        fetchImpl(base + path, {
-          redirect: "error",
-          headers: { ...ordinaryHeaders, accept: "text/event-stream", ...(lastEventId !== undefined ? { "last-event-id": String(lastEventId) } : {}) },
-          ...(signal ? { signal } : {}),
-        }),
-        signal,
-      );
-      if (!res.ok || !res.body) throw new RuntimeHttpError(res.status, path, await res.text().catch(() => ""));
+      const { body } = await openSse(path, opts);
       yield { kind: "open" };
-      yield* devboxStream(parseSse(bodyChunks(res.body, signal), { comments: true }));
+      yield* devboxStream(parseSse(bodyChunks(body, opts.signal), { comments: true }));
     },
   };
+
+  async function openSse(path: string, { signal, lastEventId }: TurnStreamOptions = {}) {
+    const res = await fetchUntilAborted(
+      fetchImpl(base + path, {
+        redirect: "error",
+        headers: { ...ordinaryHeaders, accept: "text/event-stream", ...(lastEventId !== undefined ? { "last-event-id": String(lastEventId) } : {}) },
+        ...(signal ? { signal } : {}),
+      }),
+      signal,
+    );
+    const body = res.body;
+    if (!res.ok || !body) throw new RuntimeHttpError(res.status, path, await res.text().catch(() => ""));
+    return { body };
+  }
 }

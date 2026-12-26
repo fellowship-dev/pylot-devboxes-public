@@ -1,7 +1,7 @@
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { describe, expect, it } from "vitest";
-import { httpRuntimeClient, parseSse, RuntimeHttpError, turnStream, type SseMessage } from "./runtime-client.js";
+import { devboxStream, httpRuntimeClient, parseSse, RuntimeHttpError, turnStream, type SseMessage } from "./runtime-client.js";
 
 async function collect<T>(it: AsyncIterable<T>): Promise<T[]> {
   const out: T[] = [];
@@ -77,6 +77,34 @@ describe("turnStream", () => {
     expect(await collect(turnStream(parseSse(fromChunks([stream]))))).toEqual([
       { kind: "event", id: 0, event: { type: "text", text: "a" } },
       { kind: "end", end: { turnId: "t", status: "aborted" } },
+    ]);
+  });
+
+  it("skips invalid JSON and non-object payloads and keeps the next event, dropping a non-numeric id", async () => {
+    const stream =
+      "data: not-json\n\n" +
+      "data: null\n\n" +
+      "data: 1\n\n" +
+      'data: "x"\n\n' +
+      'id: abc\ndata: {"type":"text","text":"ok"}\n\n';
+    expect(await collect(turnStream(parseSse(fromChunks([stream]))))).toEqual([
+      { kind: "event", event: { type: "text", text: "ok" } },
+    ]);
+  });
+});
+
+describe("devboxStream", () => {
+  it("skips invalid JSON, non-object payloads, and malformed gap and idle payloads and keeps a later frame", async () => {
+    const stream =
+      "data: not-json\n\n" +
+      "data: null\n\n" +
+      "data: 1\n\n" +
+      'data: "x"\n\n' +
+      'event: gap\ndata: {"after":2}\n\n' +
+      "event: idle\ndata: {}\n\n" +
+      'data: {"seq":7,"at":"2026-10-17T12:00:00.000Z","type":"turn.event","turnId":"t1","index":3,"event":{"type":"text","text":"x"}}\n\n';
+    expect(await collect(devboxStream(parseSse(fromChunks([stream]))))).toEqual([
+      { kind: "frame", frame: { seq: 7, at: "2026-10-17T12:00:00.000Z", type: "turn.event", turnId: "t1", index: 3, event: { type: "text", text: "x" } } },
     ]);
   });
 });
@@ -161,6 +189,11 @@ describe("httpRuntimeClient", () => {
     ]);
     expect(seen[0]![0]).toBe("https://vm.example/v1/stream");
     expect(seen[0]![1].headers).toEqual({ authorization: "Bearer t", accept: "text/event-stream", "last-event-id": "2" });
+  });
+
+  it("an SSE HTTP error throws RuntimeHttpError", async () => {
+    const c = httpRuntimeClient({ baseUrl: "https://vm.example", headers: {} }, (async () => new Response("nope", { status: 503 })) as typeof fetch);
+    await expect(collect(c.events("t1"))).rejects.toMatchObject({ status: 503, path: "/v1/turns/t1/events" });
   });
 
   it("surfaces SSE keep-alive comments as keepalive items so a caller can tell a quiet stream from a dead one", async () => {
