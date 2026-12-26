@@ -43,6 +43,46 @@ export function normalizeTurn(record, body, harness = "claude") {
   };
 }
 
+export const SNAPSHOT_LIMIT = 64 * 1024;
+
+export async function boundedText(message, limit) {
+  const reader = message.body?.getReader();
+  const decoder = new TextDecoder();
+  let length = 0, text = "";
+  for (;;) {
+    const chunk = await reader?.read();
+    if (!chunk || chunk.done) return text + decoder.decode();
+    length += chunk.value.byteLength;
+    if (length > limit) {
+      void reader.cancel().catch(() => {});
+      return;
+    }
+    text += decoder.decode(chunk.value, { stream: true });
+  }
+}
+
+export const endReasons = ["operator_stop", "lease_expired", "container_exited", "start_failed"];
+export const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const snapshotFields = new Set(["id", "kind", "status", "startedAt", "finishedAt", "exitCode", "errorClass", "abortReason", "abortPhase"]);
+
+// The guest can supply arbitrary JSON. Check every value before storage and
+// again on the client before printing. Never copy the surrounding envelope.
+export function turnSnapshot(id, body) {
+  if (body?.devboxId !== id || !Array.isArray(body.turns) || body.turns.length > 100) return;
+  const ids = new Set();
+  for (const t of body.turns) {
+    if (!t || Object.keys(t).some(k => !snapshotFields.has(k)) || typeof t.id !== "string" || !uuidPattern.test(t.id) ||
+        ids.has(t.id) || !["exec", "model"].includes(t.kind) || !["done", "aborted", "failed"].includes(t.status) ||
+        !instant(t.finishedAt) || (t.startedAt === undefined ? t.abortPhase !== "queued" : !instant(t.startedAt) || t.startedAt > t.finishedAt) ||
+        (t.kind === "exec" ? !count(t.exitCode) || t.exitCode > 255 : t.exitCode !== undefined) ||
+        (t.errorClass !== undefined && !errors.has(t.errorClass)) ||
+        (t.abortReason !== undefined && (t.status !== "aborted" || !abortReasons.includes(t.abortReason))) ||
+        (t.abortPhase !== undefined && (t.status !== "aborted" || !abortPhases.includes(t.abortPhase)))) return;
+    ids.add(t.id);
+  }
+  return { devboxId: id, contentFree: true, turns: body.turns };
+}
+
 // Lives in the SQLite-backed registry, independent of its box rows and their
 // retention. Each method runs synchronously in a Durable Object transaction.
 export class UsageLedger {
@@ -64,6 +104,8 @@ export class UsageLedger {
     sql.exec("CREATE INDEX IF NOT EXISTS usage_finish ON usage_turns(finish)");
     sql.exec(`CREATE TABLE IF NOT EXISTS usage_pending (
       request TEXT PRIMARY KEY, box TEXT, turn TEXT, submitted TEXT, expires TEXT, stopped TEXT)`);
+    // Keep the old pending table readable across a rollback.
+    sql.exec("CREATE TABLE IF NOT EXISTS usage_ends (box TEXT PRIMARY KEY, cause TEXT)");
   }
 
   // Called inside the same registry transaction as begin. Only one turn
@@ -99,7 +141,11 @@ export class UsageLedger {
       (SELECT 1 FROM usage_turns t WHERE t.box=usage_pending.box AND t.turn=usage_pending.turn)`, requestId);
   }
 
-  stop(box, now) {
+  stop(box, now, cause) {
+    if (endReasons.includes(cause)) {
+      this.sql.exec(`INSERT OR IGNORE INTO usage_ends(box,cause)
+        SELECT box, ? FROM usage_pending WHERE box=? AND stopped IS NULL LIMIT 1`, cause, box);
+    }
     this.sql.exec("UPDATE usage_pending SET stopped=? WHERE box=? AND stopped IS NULL", now, box);
   }
 
@@ -129,10 +175,12 @@ export class UsageLedger {
       if (row.conflict) gaps.push({ devboxId: row.box, turnId: row.turn, reason: "conflict" });
       else turns.push(JSON.parse(row.payload));
     }
-    for (const row of this.sql.exec(`SELECT * FROM usage_pending WHERE submitted<? AND COALESCE(stopped,expires)>=?
+    for (const row of this.sql.exec(`SELECT * FROM usage_pending LEFT JOIN usage_ends USING(box) WHERE submitted<? AND COALESCE(stopped,expires)>=?
       ORDER BY submitted,request LIMIT 2001`, until, since)) {
       if (turns.length + gaps.length >= 2000) { sourceGap("partial"); break; }
-      gaps.push({ devboxId: row.box, turnId: row.turn, reason: row.stopped || row.expires <= observedAt ? "interrupted" : "missing" });
+      const reason = row.stopped || row.expires <= observedAt ? "interrupted" : "missing";
+      gaps.push({ devboxId: row.box, turnId: row.turn, reason,
+        ...(row.stopped && endReasons.includes(row.cause) ? { endReason: row.cause } : {}) });
     }
     return { schema: "pylot.usage.v1", provider: "cloudflare", account: this.account, namespace: "pylot-cloudflare",
       region: "global", since, until, observedAt, retainedFrom: this.retainedFrom, complete: !gaps.length, turns, gaps };

@@ -9,7 +9,9 @@ import { delimiter, dirname, join } from "node:path";
 import { text } from "node:stream/consumers";
 import { CloudflareProvider } from "./provider.mjs";
 import { defaultConfig } from "./recipes.mjs";
-import { LEASE, access, fixture, now, origin, runtimeBoot } from "./test-worker.mjs";
+import { LEASE, access, fixture, now, origin, registryStorage, runtimeBoot } from "./test-worker.mjs";
+
+const loopbackFetch = globalThis.fetch;
 
 test("ls --all tells an operator stop, a lease expiry and a container exit apart", async t => {
   const { up, down, container, box, tick, ls } = fixture(t);
@@ -508,4 +510,98 @@ test("a token the Worker does not know is not reported as an unknown box", async
   // An unreadable recipe map does not hide that answer.
   env.PYLOT_CONFIG = "{";
   assert.equal(await accepted.get(crypto.randomUUID()), undefined);
+});
+
+test("down takes a bounded content-free snapshot scoped to the stopped box and operator route", async t => {
+  const storage = registryStorage();
+  const { call, up, down, box, container, tick, restart, row, env, registry } = fixture(t, storage);
+  env.PYLOT_USAGE_ACCOUNT = "preview";
+  const id = await up(), other = await up();
+  const record = await row(id);
+  const data = await box(id).ctx.storage.get("record");
+  data.recipe.profile = "claude";
+  await box(id).ctx.storage.put("record", data);
+  registry.usage("begin", record, "pending");
+  const model = { id: crypto.randomUUID(), kind: "model", startedAt: now(), finishedAt: now(), status: "aborted",
+    abortReason: "superseded", abortPhase: "running", errorClass: "aborted" };
+  const exec = { id: crypto.randomUUID(), kind: "exec", status: "done", startedAt: now(), finishedAt: now(), exitCode: 3 };
+  const queued = { ...model, id: crypto.randomUUID(), abortPhase: "queued" };
+  delete queued.startedAt;
+  const turns = [model, exec, queued];
+  let route;
+  container(id).getTcpPort = () => ({ fetch: async (url, init) => {
+    route = [url, init.headers.authorization, container(id).running];
+    return Response.json({ devboxId: id, turns });
+  } });
+  const read = (devbox = id, key) => call("stopped-turns", { id: devbox }, key);
+  assert.equal((await read()).http, 404);
+  await down(id);
+  assert.deepEqual(route, ["http://container/v1/turn-snapshot", "Bearer " + data.access.runtime, true]);
+  await down(id);
+  await down(other);
+  restart();
+  assert.deepEqual(await read(), { http: 200, devboxId: id, contentFree: true, turns });
+  assert.equal((await read(other)).http, 404);
+  assert.equal((await read(id, "wrong")).http, 404);
+  assert.equal(JSON.stringify(await row(id)).includes(model.id), false);
+  const since = now();
+  tick(1000);
+  assert.equal(registry.usage("read", { since, until: now() }).gaps[0].endReason, "operator_stop");
+  tick(86400000 - 1001);
+  assert.equal((await read()).http, 200);
+  tick(1);
+  assert.equal((await read()).http, 404);
+  await up();
+  assert.equal(storage.sql.exec("SELECT * FROM stopped_turns").length, 0);
+});
+
+test("down still stops on invalid, oversized, foreign or unavailable turn snapshots", async t => {
+  const storage = registryStorage();
+  const { call, up, down, container } = fixture(t, storage);
+  const turn = { id: crypto.randomUUID(), kind: "exec", startedAt: now(), finishedAt: now(), status: "done", exitCode: 0 };
+  for (const extra of [{ prompt: "private" }, { errorClass: "private" }, { id: "private" }, { exitCode: "private" },
+    { status: "running" }, { finishedAt: "private" }, { kind: "private" }, { abortReason: "private" }, { id: [turn.id] },
+    "oversize", "foreign", "offline", "many"]) {
+    const id = await up();
+    container(id).getTcpPort = () => ({ fetch: async () => {
+      if (extra === "offline") throw new Error("offline");
+      const body = { devboxId: extra === "foreign" ? crypto.randomUUID() : id,
+        turns: extra === "many" ? Array.from({ length: 101 }, () => ({ ...turn, id: crypto.randomUUID() })) : [{ ...turn, ...(typeof extra === "object" ? extra : {}) }] };
+      return new Response(JSON.stringify(body) + (extra === "oversize" ? " ".repeat(65536) : ""));
+    } });
+    await down(id);
+    assert.equal((await call("stopped-turns", { id })).http, 404, JSON.stringify(extra));
+    assert.equal(storage.sql.exec("SELECT * FROM stopped_turns").length, 0);
+  }
+});
+
+test("runtime, down and provider preserve finished model and exec facts without their content", async t => {
+  const { createRuntimeServer } = await import("../../runtime/dist/server.js");
+  const { ExecRegistry } = await import("../../runtime/dist/exec.js");
+  const { TurnQueue } = await import("../../runtime/dist/turns.js");
+  const { box, up, down, container, send } = fixture(t);
+  const id = await up();
+  const queue = new TurnQueue({ env: () => ({}), harness: { async *runTurn() {
+    yield { type: "done", exitCode: 0, result: "private result" };
+  } } });
+  const model = queue.enqueue({ cwd: "/tmp", prompt: "private prompt" });
+  await queue.idle();
+  const execs = new ExecRegistry();
+  const exec = execs.start({ argv: ["sh", "-c", "echo private; exit 9"], cwd: "/tmp", env: {}, timeoutMs: 10000 });
+  await new Promise(resolve => execs.subscribe(exec.id, event => { if (event.kind === "end") resolve(); }));
+  const runtime = { payload: { devboxId: id }, turns: () => [...queue.list(), ...execs.list()] };
+  const apiToken = (await box(id).ctx.storage.get("record")).access.runtime;
+  const server = createRuntimeServer({ runtime, apiToken });
+  t.after(() => server.close());
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  container(id).getTcpPort = () => ({ fetch: (url, init) =>
+    loopbackFetch("http://127.0.0.1:" + server.address().port + new URL(url).pathname, init) });
+  await down(id);
+  t.mock.method(globalThis, "fetch", send);
+  const provider = new CloudflareProvider({ origin, access });
+  assert.deepEqual(await provider.stoppedTurns(id), { devboxId: id, contentFree: true, turns: [
+    { id: model.id, kind: "model", status: "done", startedAt: model.startedAt, finishedAt: model.finishedAt },
+    { id: exec.id, kind: "exec", status: "done", exitCode: 9, startedAt: exec.startedAt, finishedAt: exec.finishedAt },
+  ] });
 });

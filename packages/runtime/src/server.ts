@@ -1,6 +1,6 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { timingSafeEqual } from "node:crypto";
-import { checkAbortReason, type AbortReason, type AbortRequest, EXEC_MAX_TIMEOUT_SECONDS, RERUN_STAGES, RUNTIME_ROUTES, type RerunRequest, STREAM_GAP_EVENT, STREAM_IDLE_EVENT, TURN_STREAM_END_EVENT, isTerminalTurn, type ExecRequest, type PromptRequest, type Turn, type TurnEnd, type TurnSummary } from "@pylot-devboxes/core";
+import { classifyTurnError, checkAbortReason, type AbortReason, type AbortRequest, EXEC_MAX_TIMEOUT_SECONDS, RERUN_STAGES, RUNTIME_ROUTES, type RerunRequest, STREAM_GAP_EVENT, STREAM_IDLE_EVENT, TURN_STREAM_END_EVENT, isTerminalTurn, type ExecRequest, type PromptRequest, type Turn, type TurnEnd, type TurnSummary } from "@pylot-devboxes/core";
 import { handleHook, matchHook, type HookOptions } from "./hooks.js";
 import { HookCallerGuard, type ProcReader } from "./hook-caller.js";
 import { RuntimeError, type DevboxRuntime } from "./runtime.js";
@@ -71,6 +71,16 @@ function authorized(req: IncomingMessage, token: string | undefined): boolean {
 function summary(t: Turn): TurnSummary {
   const { events, ...rest } = t;
   return { ...rest, eventCount: events.length };
+}
+
+function snapshotTurn(t: Turn) {
+  // The final exec event also carries the timeout or cancellation exit code.
+  const end = t.kind === "exec" ? t.events.at(-1) : undefined;
+  return {
+    id: t.id, kind: t.kind ?? "model", status: t.status, startedAt: t.startedAt, finishedAt: t.finishedAt,
+    exitCode: end?.type === "done" ? end.exitCode : undefined, errorClass: classifyTurnError(t.status, t.error),
+    abortReason: t.abortReason, abortPhase: t.abortPhase,
+  };
 }
 
 function parsePrompt(body: unknown): PromptRequest {
@@ -228,6 +238,12 @@ export function createRuntimeServer(opts: ServerOptions): Server {
         const result = await runtime.checkpoint("manual");
         if (!result) throw new HttpError(409, "nothing to persist before the repos are cloned");
         return send(res, result.ok ? 200 : 502, result);
+      }
+      case RUNTIME_ROUTES.turnSnapshot: {
+        want("GET");
+        if (!operatorControl(req)) throw new HttpError(403, "operator runtime control authorization required");
+        const turns = runtime.turns().filter(t => t.kind !== "auth-renew" && isTerminalTurn(t.status)).slice(-100);
+        return send(res, 200, { devboxId: runtime.payload?.devboxId, turns: turns.map(snapshotTurn) });
       }
       case RUNTIME_ROUTES.turns:
         want("GET");

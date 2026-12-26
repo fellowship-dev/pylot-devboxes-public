@@ -78,8 +78,8 @@ const usage = `pylot-cloudflare devbox <command>
                              Ask the runtime to abort a turn. REASON is kept with
                              the turn and in usage --turns: caller_cancel,
                              superseded, client_timeout, operator_stop or other
-  turns <id>                 List runtime turn summaries as JSON. They end
-                             with the box. usage --turns outlives it
+  turns <id>                 List runtime turns. After down, read a content-free
+                             snapshot for up to 24 hours when available
   submit-exec <id> <seconds> -- <argv...>  Start a tracked command and print its turn ID
   exec <id> -- <argv...>     Run a command in a Pylot runtime and wait. It is
                              stopped after 60 seconds, and what it left in the
@@ -637,8 +637,10 @@ async function main([group, command, ...args]) {
     return;
   }
   if (command === "turns" && boxes[0].state === "terminated") {
+    const snapshot = await provider.stoppedTurns(boxes[0].id);
+    if (snapshot) return console.log(JSON.stringify(snapshot));
     throw new Error("The Cloudflare devbox " + boxes[0].id + " has stopped" + (boxes[0].endReason ? " (" + boxes[0].endReason + ")" : "") +
-      ", so its turn summaries are gone. If the Worker keeps usage, read its model turns, without their text, with: " +
+      ", and no turn snapshot is available. If the Worker keeps usage, read its model turns, without their text, with: " +
       "pylot-cloudflare devbox usage --turns --account ALIAS --since ISO --until ISO --json");
   }
   if (boxes[0].state === "booting") console.error("Waiting for " + boxes[0].id + " to finish booting");

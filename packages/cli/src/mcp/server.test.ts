@@ -243,7 +243,9 @@ class FakeRuntime implements RuntimeClient {
   }
   aborts: string[] = [];
   /** Abort a turn: a queued one is aborted at once; a running one reads aborted from the next turn() on. */
-  async abort(id: string) {
+  abortReason?: string;
+  async abort(id: string, reason?: string) {
+    if (reason) this.abortReason = reason;
     this.hits.push(`abort:${id}`);
     this.aborts.push(id);
     const t = this.turns_.get(id);
@@ -1221,6 +1223,16 @@ describe("pylot mcp ids and ownership (KTD15)", () => {
 });
 
 describe("pylot mcp abort (#4)", () => {
+  it("passes a fixed abort reason and refuses unknown reasons before contact", async () => {
+    const s = await shared();
+    s.runtime.add({ id: TURN, status: "queued" });
+    const { call } = await connect(s);
+    expect((await call("abort", { devbox: ID_A, turn: TURN, reason: "private" })).isError).toBe(true);
+    expect(s.runtime.hits).toEqual([]);
+    expect((await call("abort", { devbox: ID_A, turn: TURN, reason: "client_timeout" })).structuredContent).toMatchObject({ exit: 0 });
+    expect(s.runtime.abortReason).toBe("client_timeout");
+  });
+
   it("aborts the running agent turn by default and returns once it has stopped", async () => {
     const s = await shared();
     s.runtime.add({ id: EXEC_ID, kind: "exec", prompt: "$ sleep 60" });

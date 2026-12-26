@@ -841,6 +841,28 @@ describe("runtime server", () => {
       for (const secret of ["sk-proxied-secret-value", TOKEN, LLM_TOKEN, CONTROL, "fake-claude-oauth"]) expect(seen).not.toContain(secret);
     });
 
+    it("serves a bounded content-free snapshot only with operator control", async () => {
+      const { call, runtime } = await booted({ execSpawner: realSpawner() });
+      const { body } = await call("POST", "/v1/exec", { argv: ["sh", "-c", "echo private; exit 3"] }, control);
+      const exec = await settled(runtime, body.turnId);
+      expect((await call("GET", "/v1/turn-snapshot")).status).toBe(403);
+      const read = async () => (await call("GET", "/v1/turn-snapshot", undefined, control)).body;
+      expect(await read()).toEqual({ devboxId: payload().devboxId, turns: [
+        { id: exec.id, kind: "exec", status: "done", startedAt: exec.startedAt, finishedAt: exec.finishedAt, exitCode: 3 },
+      ] });
+      const long = (await call("POST", "/v1/exec", { argv: ["sleep", "30"] }, control)).body.turnId;
+      await call("POST", `/v1/turns/${long}/abort`, { reason: "client_timeout" }, control);
+      await settled(runtime, long);
+      expect((await read()).turns[1]).toMatchObject({ id: long, kind: "exec", status: "aborted", errorClass: "aborted",
+        exitCode: 130, abortReason: "client_timeout", abortPhase: "running" });
+      const model: Turn = { ...exec, kind: undefined, status: "failed", error: "401 private", result: "private" };
+      vi.spyOn(runtime, "turns").mockReturnValue([...Array(130).fill(model), { ...exec, status: "running" }, { ...exec, kind: "auth-renew" }]);
+      const snapshot = await read();
+      expect(snapshot.turns).toHaveLength(100);
+      expect(snapshot.turns[99]).toEqual({ id: exec.id, kind: "model", status: "failed", startedAt: exec.startedAt,
+        finishedAt: exec.finishedAt, errorClass: "auth" });
+    });
+
     it("is a turn the turn routes resolve: listed, fetched and streamed over SSE", async () => {
       const { call, base, runtime } = await booted({ execSpawner: realSpawner() });
       const { status, body } = await call("POST", "/v1/exec", { argv: ["sh", "-c", "echo hi; exit 3"] }, control);

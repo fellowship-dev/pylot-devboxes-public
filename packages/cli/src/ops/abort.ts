@@ -1,4 +1,4 @@
-import { isTerminalTurn, type TurnStatus, type TurnSummary } from "@pylot-devboxes/core";
+import { checkAbortReason, type AbortReason, isTerminalTurn, type TurnStatus, type TurnSummary } from "@pylot-devboxes/core";
 import { EXIT } from "../exit-codes.js";
 import { shortId } from "../format.js";
 import { RuntimeHttpError, type RuntimeClient } from "../runtime-client.js";
@@ -40,6 +40,7 @@ export interface AbortResult {
 }
 
 export interface AbortOptions {
+  reason?: AbortReason;
   awake?: AwakeOptions;
   /** How long to wait for a running turn to stop; default ABORT_SETTLE_MS. */
   settleMs?: number;
@@ -97,6 +98,7 @@ function pick(devboxId: string, turns: TurnSummary[], prefix: string | undefined
 }
 
 export async function abortTurn(ctx: OpsContext, devboxId: string, turnPrefix: string | undefined, opts: AbortOptions = {}): Promise<AbortResult> {
+  const reason = opts.reason === undefined ? undefined : checkAbortReason(opts.reason);
   const info = await ensureAwake(ctx, devboxId, opts.awake ?? {});
   const rc: RuntimeClient = await ctx.client(devboxId, { info });
   let target: TurnSummary | undefined;
@@ -117,7 +119,7 @@ export async function abortTurn(ctx: OpsContext, devboxId: string, turnPrefix: s
     target = pick(devboxId, await call(ctx, () => rc.turns()), turnPrefix);
     status = target.status;
     try {
-      status = (await call(ctx, () => rc.abort(target!.id))).status;
+      status = (await call(ctx, () => rc.abort(target!.id, reason))).status;
     } catch (err) {
       if (err instanceof RuntimeHttpError && err.status === 404) throw new UserError(`${kindOf(target)} ${target.id} is not on devbox ${shortId(devboxId)} any more`);
       if (err instanceof RuntimeHttpError && err.status === 403) throw new UserError(`the runtime refused to abort ${kindOf(target)} ${target.id} without operator control (HTTP 403)`);

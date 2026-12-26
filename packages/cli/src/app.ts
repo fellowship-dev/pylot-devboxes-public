@@ -12,6 +12,8 @@ import {
   HarnessIdSchema,
   isAccessDenied,
   RecipeError,
+  ABORT_REASONS,
+  type AbortReason,
   RERUN_STAGES,
   RUNTIME_PORT,
   TAGS,
@@ -1147,11 +1149,12 @@ export function createProgram(deps: Deps): { program: Command; exitCode(): numbe
     )
     .argument("<id>", "devbox id or unique prefix")
     .argument("[turnId]", "turn or exec id or unique prefix (default: the running agent turn)")
+    .addOption(new Option("--reason <reason>", "record why the turn was cancelled").choices([...ABORT_REASONS]))
     .option("--json", "print the outcome as JSON")
     .action(
-      action(async (prefix: string, turnPrefix: string | undefined, opts: { json?: boolean }) => {
+      action(async (prefix: string, turnPrefix: string | undefined, opts: { json?: boolean; reason?: AbortReason }) => {
         const { id, info } = await resolveDevbox(prefix);
-        const r = await ops.abort(id, turnPrefix, info ? { awake: { info } } : {});
+        const r = await ops.abort(id, turnPrefix, { reason: opts.reason, awake: info ? { info } : undefined });
         if (opts.json) writeJson({ exit: r.exitCode, result: r.result, status: r.status ?? null, requested: r.requested, kind: r.kind, turn: r.turnId, devbox: id, region: regionNow() });
         const what = r.turnId ? `${r.kind} ${r.turnId} on devbox ${shortId(id)}` : `the running turn on devbox ${shortId(id)}`;
         if (r.result === "aborted") out.error(`aborted ${what}\n`);

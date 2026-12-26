@@ -40,6 +40,7 @@ globalThis.fetch = async (url, { body }) => {
   const route = pathname.split("/").at(-1), payload = body && JSON.parse(body);
   appendFileSync(process.env.CALLS, route + "\\n");
   if (unknownToken) return new Response(null, { status: 404 });
+  if (route === "stopped-turns") return states[0]?.snapshot ? Response.json(states[0].snapshot) : new Response(null, { status: 404 });
   if (route === "recipes") return Response.json({ version, recipes });
   if (route === "status" && !searchParams.has("id"))
     return Response.json({ devboxes: states.map(state => box("${id}", state)) });
@@ -427,4 +428,18 @@ test("a reader that closes a pipe early ends exec quietly, and only exec", () =>
   // `up` did its work, so its exit code must not suggest otherwise.
   const up = piped('"$0" "$@" | true; echo "${PIPESTATUS[0]}"', [], ["up", "web"]);
   assert.equal(up.stdout, "0\n", up.stderr);
+});
+
+test("turns prints the marked snapshot after down", () => {
+  const snapshot = { devboxId: id, contentFree: true, turns: [{ id, kind: "exec", status: "done", exitCode: 0,
+    startedAt: "2026-01-01T00:00:00.000Z", finishedAt: "2026-01-01T00:00:01.000Z" }] };
+  const result = run({ states: [{ state: "terminated", snapshot }] }, ["turns", id]);
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(JSON.parse(result.stdout), snapshot);
+  for (const bad of [{ ...snapshot, devboxId: crypto.randomUUID() }, { ...snapshot, contentFree: false },
+    { ...snapshot, turns: [{ ...snapshot.turns[0], result: "private" }] }]) {
+    const refused = run({ states: [{ state: "terminated", snapshot: bad }] }, ["turns", id]);
+    assert.deepEqual([refused.status, refused.stdout], [1, ""]);
+    assert.doesNotMatch(refused.stderr, /private/);
+  }
 });
