@@ -333,6 +333,6 @@ export function httpRuntimeClient(endpoint: DevboxEndpoint, fetchImpl: typeof fe
     );
     const body = res.body;
     if (!res.ok || !body) throw new RuntimeHttpError(res.status, path, await res.text().catch(() => ""));
-    return { res, body };
+    return { body };
   }
 }

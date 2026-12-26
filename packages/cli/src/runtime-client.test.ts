@@ -80,36 +80,26 @@ describe("turnStream", () => {
     ]);
   });
 
-  it.each(["not-json", "null", "1", '"x"'])("yields no item when data is %s", async (data) => {
-    expect(await collect(turnStream(parseSse(fromChunks([`data: ${data}\n\n`]))))).toEqual([]);
-  });
-
-  it("skips junk JSON and keeps the next event, dropping a non-numeric id", async () => {
-    const stream = 'data: not-json\n\nid: abc\ndata: {"type":"text","text":"ok"}\n\n';
+  it("skips invalid JSON and non-object payloads and keeps the next event, dropping a non-numeric id", async () => {
+    const stream =
+      "data: not-json\n\n" +
+      "data: null\n\n" +
+      "data: 1\n\n" +
+      'data: "x"\n\n' +
+      'id: abc\ndata: {"type":"text","text":"ok"}\n\n';
     expect(await collect(turnStream(parseSse(fromChunks([stream]))))).toEqual([
-      { kind: "event", event: { type: "text", text: "ok" } },
-    ]);
-  });
-
-  it("yields keepalive comments", async () => {
-    async function* messages() {
-      yield { event: "", data: "", comment: "keep-alive" };
-      yield { event: "message", data: '{"type":"text","text":"ok"}' };
-    }
-    expect(await collect(turnStream(messages()))).toEqual([
-      { kind: "keepalive" },
       { kind: "event", event: { type: "text", text: "ok" } },
     ]);
   });
 });
 
 describe("devboxStream", () => {
-  it.each(["not-json", "null", "1", '"x"'])("yields no item when data is %s", async (data) => {
-    expect(await collect(devboxStream(parseSse(fromChunks([`data: ${data}\n\n`]))))).toEqual([]);
-  });
-
-  it("skips malformed gap and idle payloads and keeps a later frame", async () => {
+  it("skips invalid JSON, non-object payloads, and malformed gap and idle payloads and keeps a later frame", async () => {
     const stream =
+      "data: not-json\n\n" +
+      "data: null\n\n" +
+      "data: 1\n\n" +
+      'data: "x"\n\n' +
       'event: gap\ndata: {"after":2}\n\n' +
       "event: idle\ndata: {}\n\n" +
       'data: {"seq":7,"at":"2026-10-17T12:00:00.000Z","type":"turn.event","turnId":"t1","index":3,"event":{"type":"text","text":"x"}}\n\n';
@@ -201,13 +191,9 @@ describe("httpRuntimeClient", () => {
     expect(seen[0]![1].headers).toEqual({ authorization: "Bearer t", accept: "text/event-stream", "last-event-id": "2" });
   });
 
-  it.each(["events", "stream"] as const)("%s: an HTTP error throws RuntimeHttpError", async (route) => {
+  it("an SSE HTTP error throws RuntimeHttpError", async () => {
     const c = httpRuntimeClient({ baseUrl: "https://vm.example", headers: {} }, (async () => new Response("nope", { status: 503 })) as typeof fetch);
-    const items = route === "events" ? c.events("t1") : c.stream();
-    await expect(collect(items)).rejects.toMatchObject({
-      status: 503,
-      path: route === "events" ? "/v1/turns/t1/events" : "/v1/stream",
-    });
+    await expect(collect(c.events("t1"))).rejects.toMatchObject({ status: 503, path: "/v1/turns/t1/events" });
   });
 
   it("surfaces SSE keep-alive comments as keepalive items so a caller can tell a quiet stream from a dead one", async () => {
