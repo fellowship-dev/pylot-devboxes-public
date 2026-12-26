@@ -12,6 +12,7 @@ test("installed selector runs the operator flow from a clean profile against sim
   const env = { PATH: process.env.PATH, HOME: home, PYLOT_UPSTREAM: upstream };
   const mock = join(home, "control.mjs");
   const id = "12345678-1234-4321-8123-123456789abc";
+  const turnId = "23456789-2345-4321-8123-23456789abcd";
   // The upstream is built by CI. Use an executable copy in an isolated home.
   const bin = join(home, "dist/bin.js");
   mkdirSync(join(home, "dist"));
@@ -31,16 +32,16 @@ test("installed selector runs the operator flow from a clean profile against sim
       } });
       if (route === "submit") {
         assert.deepEqual(body, { id: "${id}", requestId: "${id}", prompt: "try once" });
-        return Response.json({ turnId: "one" });
+        return Response.json({ turnId: "${turnId}" });
       }
       if (route === "exec") {
         assert.deepEqual(body, { argv: ["make", "long target"], timeoutSeconds: 850 });
         return Response.json({ turnId: "build" });
       }
       if (route === "abort") {
-        assert.equal(new URL(url).pathname, "/v1/turns/one/abort");
+        assert.equal(new URL(url).pathname, "/v1/turns/${turnId}/abort");
         assert.equal(options.method, "POST");
-        return Response.json({ turnId: "one", status: "aborted" });
+        return Response.json({ turnId: "${turnId}", status: "aborted" });
       }
       if (route === "recipes") {
         assert.equal(options.method, "GET");
@@ -71,8 +72,8 @@ test("installed selector runs the operator flow from a clean profile against sim
   for (const seconds of ["0", "1.5", "1001", "bad"]) {
     assert.throws(() => run("submit-exec", id, seconds, "--", "true"), error => /remaining lease/.test(error.stderr));
   }
-  assert.equal(run("submit-once", id, id, "try once"), "one");
-  assert.equal(JSON.parse(run("cancel", id, "one")).status, "aborted");
+  assert.equal(run("submit-once", id, id, "try once"), turnId);
+  assert.deepEqual(JSON.parse(run("cancel", id, turnId)), { turnId, status: "aborted" });
   const inspect = name => run("recipes", "--secrets", name);
   assert.deepEqual(JSON.parse(inspect("site")), { recipe: "site", bindings: { RECIPE_SITE: true }, ready: true });
   assert.throws(() => inspect("absent"), err => {

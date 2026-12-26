@@ -159,8 +159,9 @@ export class CloudflareProvider {
       throw Object.assign(new Error("The Worker did not accept this operator token, or the origin is wrong. Check the origin in the profile, and that the token in " +
         (this.#bindingsFile ?? "the bindings file") + " is bound on the Worker."), { refused: true });
     }
-    if (route === "stopped-turns" || route.startsWith("usage?") || route === "status" || route.startsWith("status?")) {
-      if (!response.ok) throw new Error("Cloudflare read failed (HTTP " + response.status + ")");
+    const action = route.split("?", 1)[0];
+    if (action === "stopped-turns" || action === "usage" || action === "status") {
+      if (!response.ok) throw new Error("Cloudflare " + action + " returned HTTP " + response.status);
       const result = await response.json().catch(() => null);
       if (!result || typeof result !== "object") throw new Error("Invalid Cloudflare response");
       return result;
