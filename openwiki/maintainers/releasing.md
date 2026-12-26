@@ -44,6 +44,15 @@ and the digest recorded during acceptance. Tag that head. After publishing,
 compare the GitHub and npm downloads against the same digest before
 publishing a security advisory.
 
+For 2.21.0, update strict `pylot.usage.v1` readers first to accept the
+optional Cloudflare `endReason` on interrupted gaps. Upgrade clients,
+then deploy the matching Worker and runtime together with the new runtime
+checksum. Rebuild and verify baked recipes against that checksum. The
+registry creates two SQLite tables automatically. An older runtime still
+stops but cannot supply snapshots. Check `turns` after `down` on a fresh
+box. Roll back the Worker and runtime together if needed. Earlier Workers
+ignore the new tables.
+
 For 2.20.0, upgrade every Cloudflare client first. Only the sending
 client checks local directories. Then deploy the matching Worker and
 runtime together. The serialized guest audit changes the build fingerprint.

@@ -24,6 +24,8 @@ sources:
   - resource: repo://packages/providers/cloudflare/push.mjs
   - resource: repo://packages/providers/cloudflare/github-app.mjs
   - resource: repo://packages/core/src/usage-export.ts
+  - resource: repo://packages/runtime/src/server.ts
+  - resource: repo://packages/runtime/src/exec.ts
 ---
 # Pylot Cloudflare provider
 
@@ -134,7 +136,7 @@ only the person can do: an agent stops there, says what to do and waits.
 
    ```bash
    prefix="$HOME/.local/share/pylot-preview" &&
-   npm install --global --prefix "$prefix" https://github.com/fellowship-dev/pylot-devboxes/releases/download/v2.20.0/pylot-cli-2.20.0.tgz &&
+   npm install --global --prefix "$prefix" https://github.com/fellowship-dev/pylot-devboxes/releases/download/v2.21.0/pylot-cli-2.21.0.tgz &&
    export PATH="$HOME/.local/bin:$prefix/bin:$PATH" &&
    export PYLOT_UPSTREAM="$prefix/bin/pylot" &&
    cd "$prefix/lib/node_modules/pylot-cli/cloudflare" &&
@@ -691,13 +693,36 @@ pylot devbox --provider cloudflare wait "$id" "$turn"
 pylot devbox --provider cloudflare down "$id"
 ```
 
-An interrupted client can list `turns` before submitting more work. The list
-ends with the box: on a stopped one `turns` exits 1 and, with a client at
-2.12.0 or newer, names
-[`usage --turns`](#export-model-turns-from-a-source-build), which keeps model
-turns without their text. Commands leave no record. Use
+An interrupted client can list `turns` before submitting more work. Use
 `cancel` to stop a tracked command. The ordinary `exec` default stays at
 60 seconds. Neither mode extends the box lifetime.
+
+**After a stop.** With the 2.21.0 client, Worker and runtime, run
+`pylot devbox --provider cloudflare turns "$id"` again after `down`.
+While the box runs you get the usual array. After a successful snapshot
+you get an object with `devboxId`, `contentFree: true` and a `turns` array.
+Each entry has an `id`, `kind` (`model` or `exec`), `status` and `finishedAt`.
+A turn cancelled in the queue has no `startedAt`. Check `exitCode` for
+commands, even when status is `done`. Failures can carry an `errorClass`
+and cancellations can carry `abortReason` and `abortPhase`. Read output
+before stopping. The snapshot excludes prompts, commands, paths, results,
+error text and session IDs.
+
+On an operator stop or lease alarm the Worker gives a running runtime two
+seconds to return at most 64 KiB. It takes the newest 100 finished model
+and command records by creation time, from those still in memory. The
+runtime evicts older finished commands above 50 command records. Running,
+queued and maintenance work is omitted. A turn finishing during shutdown
+can be missed. An empty list means no finished records were captured.
+
+The registry serves one box per request to this Worker's operators for
+24 hours after the stop. A new box claim prunes expired snapshots. The
+guest broker and preview cannot read them. Operator tokens share deployment
+access. An older client cannot retrieve a snapshot. An older Worker or
+runtime, abrupt container loss, a failed read or expiry can leave none.
+Then `turns` exits 1 and points to
+[`usage --turns`](#export-model-turns-from-a-source-build) for model records
+if accounting is enabled. Commands never enter that export.
 
 **Preview limitation.** Operators reported early stops without client traffic.
 One ten-minute unattended run on a 12-minute lease has since
@@ -990,6 +1015,12 @@ Check `complete`, `retainedFrom` and `gaps` before aggregating. Earlier
 windows are unsupported. Future windows or exports exceeding 2,000 entries
 are partial. Split large intervals and retry. A prompt without a durable
 report appears as missing, then interrupted after shutdown or expiry.
+From Worker 2.21.0, an interrupted gap can include the observed box
+`endReason` (`operator_stop`, `lease_expired`, `container_exited` or
+`start_failed`). It describes the box. It does not establish why delivery
+failed. If the container was already gone when first seen after expiry,
+status can display `lease_expired` while the gap omits the cause. Older
+gaps remain valid.
 The pinned 2.8.0 runtime sends reports asynchronously, so immediate teardown
 can interrupt delivery. The Worker passes `DEVBOX_DURABLE_USAGE=1` when
 accounting is enabled, but the pinned runtime does not implement that flag.

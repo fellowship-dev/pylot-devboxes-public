@@ -560,6 +560,17 @@ exports[`pylot mcp tool surface > schema snapshot: names, annotations, input and
             "description": "The devbox's full id (a UUID). Prefixes are refused, with the full ids they match, by tools that change a devbox.",
             "type": "string",
           },
+          "reason": {
+            "description": "Why the turn was cancelled.",
+            "enum": [
+              "caller_cancel",
+              "superseded",
+              "client_timeout",
+              "operator_stop",
+              "other",
+            ],
+            "type": "string",
+          },
           "region": {
             "description": "Region profile name or AWS region. Optional: a devbox's own region is found from its id, and other calls use the server's default region. up also takes "auto": the first region in regionOrder with the harness, a succeeded build and headroom.",
             "type": "string",

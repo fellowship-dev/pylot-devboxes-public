@@ -211,7 +211,9 @@ class FakeRuntime implements RuntimeClient {
   abortError?: Error;
   /** What a running turn becomes after abort (the runtime answers "running" first); undefined leaves it running. */
   abortOutcome: Turn["status"] | undefined = "aborted";
-  async abort(id: string) {
+  abortReason?: string;
+  async abort(id: string, reason?: string) {
+    if (reason) this.abortReason = reason;
     this.hits.push(`abort:${id}`);
     if (this.abortError) throw this.abortError;
     this.aborts.push(id);
@@ -2978,6 +2980,15 @@ describe("abort (#4)", () => {
     t.runtime.turnList = turns;
     return t;
   }
+
+  it("passes a fixed abort reason and refuses unknown reasons before contact", async () => {
+    const t = abortSetup([turn("t-run", { status: "running" })]);
+    expect(await t.run("devbox", "abort", "aaaa", "--reason", "superseded")).toBe(0);
+    expect(t.runtime.abortReason).toBe("superseded");
+    const bad = abortSetup([turn("t-run", { status: "running" })]);
+    expect(await bad.run("devbox", "abort", "aaaa", "--reason", "unspecified")).not.toBe(0);
+    expect(bad.runtime.hits).toEqual([]);
+  });
 
   it("aborts the running agent turn by default, waits until it has stopped and exits 0", async () => {
     const t = abortSetup([turn("t-old", { status: "done" }), turn("x-1", { kind: "exec", status: "running" }), turn("t-run", { status: "running" }), turn("t-next", { status: "queued" })]);

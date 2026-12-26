@@ -23,9 +23,11 @@ export const usageExport = z.object({
   observedAt:instant, retainedFrom:instant.nullable(), complete:z.boolean(),
   turns:z.array(usageTurn),
   gaps:z.array(z.object({devboxId:label.nullable(),turnId:label.nullable(),
+    endReason:z.enum(["operator_stop","lease_expired","container_exited","start_failed"]).optional(),
     reason:z.enum(["expired","unavailable","conflict","unverified","missing","interrupted","unsupported","partial"])}).strict()),
 }).strict().refine(e => e.since < e.until && e.turns.every(t => t.finishedAt >= e.since && t.finishedAt < e.until)
   && (e.complete ? (!e.retainedFrom || e.retainedFrom <= e.since) && e.gaps.every(g=>g.reason==="unverified") : e.gaps.length > 0)
+  && e.gaps.every(g => g.endReason === undefined || (e.provider === "cloudflare" && g.reason === "interrupted" && g.devboxId !== null))
   && (e.provider === "aws" || e.region === "global"));
 export type UsageExport = z.infer<typeof usageExport>;
 export type UsageTurn = z.infer<typeof usageTurn>;

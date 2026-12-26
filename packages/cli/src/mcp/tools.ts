@@ -11,6 +11,7 @@ import {
   isLiveDevbox,
   isTurnId,
   parseDiskUsage,
+  ABORT_REASONS,
   RERUN_STAGES,
   type DevboxInfo,
   type RerunStage,
@@ -807,7 +808,7 @@ export function toolDefs(): ToolDef[] {
       title: "Abort a turn",
       description:
         "Abort the devbox's running agent turn, or the queued or running turn or exec given, and wait until it has stopped (exit 0; the runtime's SIGTERM grace and native auth persistence take a few seconds). Exit 1 when nothing is running or it finished first, 5 when it is still stopping (check it with turn). Suspending a devbox does not abort its turn: it resumes and finishes. Never wakes a suspended devbox (exit 3).",
-      inputSchema: inputSchema({ devbox: DEVBOX_FULL_IN, turn: str("Full turn or exec id to abort (default: the running agent turn).") }, ["devbox"]),
+      inputSchema: inputSchema({ devbox: DEVBOX_FULL_IN, turn: str("Full turn or exec id to abort (default: the running agent turn)."), reason: str("Why the turn was cancelled.", { enum: [...ABORT_REASONS] }) }, ["devbox"]),
       outputSchema: outputSchema({
         kind: nul("string", "What was aborted: turn, exec or auth-renew."),
         requested: { type: "boolean", description: "Whether the runtime accepted the abort request." },
@@ -817,8 +818,10 @@ export function toolDefs(): ToolDef[] {
         const region = regionOf(env, a.region);
         const turn = a.turn as string | undefined;
         if (turn !== undefined && !isTurnId(turn)) throw new UsageError(`"${turn}" is not a full turn or exec id`);
+        const reason = ABORT_REASONS.find((value) => value === a.reason);
+        if (a.reason !== undefined && !reason) throw new UsageError(`reason must be one of ${ABORT_REASONS.join(", ")}`);
         const { id, info } = await mutateTarget(env, a.devbox as string);
-        const r = await env.ops.abort(id, turn, info ? { awake: { info } } : {});
+        const r = await env.ops.abort(id, turn, { reason, awake: info ? { info } : undefined });
         const ids = r.turnId ? { [r.kind === "exec" ? "exec" : "turn"]: r.turnId } : {};
         const common = { devbox: id, region, ...ids, exit: r.exitCode, kind: r.turnId ? r.kind : null, requested: r.requested };
         const what = r.turnId ? `${r.kind} ${r.turnId}` : "the running turn";

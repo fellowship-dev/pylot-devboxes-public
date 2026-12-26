@@ -873,3 +873,25 @@ test("Cloudflare skill metadata stays private, durable and counted once after re
   assert.equal(exported.coverage.turns.withSummary, 1);
   assert.doesNotMatch(JSON.stringify(exported), /private-prompt|private-tool-input/);
 });
+
+test("interrupted gaps retain only a known Cloudflare stop reason across upgrades", () => {
+  for (const endReason of ["operator_stop", "lease_expired", "container_exited", "start_failed", "private", undefined]) {
+    const sql = database();
+    sql.exec("CREATE TABLE usage_pending (request TEXT PRIMARY KEY, box TEXT, turn TEXT, submitted TEXT, expires TEXT, stopped TEXT)");
+    const ledger = new UsageLedger(sql, "preview", since);
+    ledger.begin(record, "req", since);
+    ledger.accepted("req", "T1");
+    const read = () => new UsageLedger(sql, "preview", since).read({ since, until }, until);
+    const gap = { devboxId: record.id, turnId: "T1", reason: "interrupted" };
+    assert.deepEqual(read().gaps, [gap]); // elapsed lease alone is not an observation
+    ledger.stop(record.id, until, endReason);
+    ledger.stop(record.id, until, "container_exited");
+    if (endReason && endReason !== "private") gap.endReason = endReason;
+    assert.deepEqual(usageExport.parse(read()).gaps, [gap]);
+    for (const extra of [{ endReason: "private" }, { reason: "missing", endReason: "operator_stop" },
+      { devboxId: null, endReason: "operator_stop" }]) {
+      assert.equal(usageExport.safeParse({ ...read(), gaps: [{ ...gap, ...extra }] }).success, false);
+    }
+    assert.equal(usageExport.safeParse({ ...read(), provider: "aws", gaps: [{ ...gap, endReason: "operator_stop" }] }).success, false);
+  }
+});

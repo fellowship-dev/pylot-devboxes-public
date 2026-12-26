@@ -2,7 +2,7 @@
 name: pylot-cli
 description: Operate self-hosted devboxes with pylot-cli on either route. On AWS Lambda MicroVMs, use the pylot MCP tools when the host has them and the `pylot devbox` CLI otherwise. On Cloudflare Containers, use `pylot devbox --provider cloudflare`, which is a different command set and copies local files into a box with `push`. Use to build an image, boot a devbox, prompt the coding agent inside it, read results and logs, browse an app port, open a PR, and suspend, resume or tear it down. For writing or fixing an AWS recipe, use the devbox-recipe skill.
 metadata:
-  version: 2.20.0
+  version: 2.21.0
 ---
 
 # pylot-cli: operating devboxes
@@ -224,10 +224,13 @@ pylot devbox --provider cloudflare status "$id" --json        # proof: "state": 
   `caller_cancel`, `superseded`, `client_timeout`, `operator_stop` or `other`,
   which `turns` and `usage --turns` keep as `abortReason` when the box's runtime
   is newer than 2.18.0 too. Say why when you cancel.
-- **`turns ID`** works only while the box runs. On a stopped box it exits 1
-  and, with a client at 2.12.0 or newer, names `usage --turns`, which has model
-  turns without their text and nothing about commands. Read results before
-  `down`.
+- **`turns ID`** lists live summaries. Read output before `down`. With
+  client, Worker and runtime at 2.21.0, try again for 24 hours after a stop.
+  A successful snapshot returns `{devboxId, contentFree: true, turns}` with
+  up to 100 finished model and exec records. Check command `exitCode`.
+  Running work, evicted commands and text are absent. On abrupt loss or
+  without a snapshot, use `usage --turns` for model records. An interrupted
+  gap can name the observed box `endReason`.
 - **Ids** are full UUIDs or unique prefixes of six characters or more;
   `inference-receipt` takes the full id only.
 - **Stopping.** `down` stops that one box and fails unless the Worker confirms
@@ -337,7 +340,7 @@ pylot devbox prompt "$id" --wait "<self-contained task>"
 pylot devbox turns "$id"                    # every turn and its status
 pylot devbox turn "$id" <turnId>            # one turn with its events and final output
 pylot devbox wait "$id" <turnId> --out turn.jsonl   # whole turn to a file, one summary line on stdout
-pylot devbox abort "$id" [turnId]           # stop the running turn (default) and wait until it has stopped
+pylot devbox abort "$id" [turnId] [--reason superseded]  # stop the running turn (default) and wait until it has stopped
 pylot devbox forward "$id" 3000             # app port on http://127.0.0.1:3000 (port must be in the recipe's ports)
 pylot devbox suspend "$id"                  # memory and disk kept; pay for storage only (a running turn is not aborted)
 pylot devbox resume "$id" --wait            # same VM, or a restored one past the lifetime cap (new id printed)
@@ -434,7 +437,7 @@ Codex session can boot a Claude devbox and the reverse.
 | `up` | Boot from a recipe (`label` optional). Returns the id at once. |
 | `wait` | Block until `target` finishes: `"ready"`, or a turn or exec id you started. |
 | `prompt` | Start a turn (full id). Returns the turn id and queue position. |
-| `abort` | Stop the running turn, or the `turn` (full id of a turn, operator exec or auth-renew turn) given; waits until it has stopped (exit 0; 1 nothing running, 5 still stopping). A Codex registration written by `pylot mcp install` runs it without asking; Claude Code asks unless the user allowed it. Suspending does not abort a turn. |
+| `abort` | From 2.21.0, optional `reason` takes `caller_cancel`, `superseded`, `client_timeout`, `operator_stop` or `other`. Stop the running turn, or the `turn` (full id of a turn, operator exec or auth-renew turn) given; waits until it has stopped (exit 0; 1 nothing running, 5 still stopping). A Codex registration written by `pylot mcp install` runs it without asking; Claude Code asks unless the user allowed it. Suspending does not abort a turn. |
 | `exec` | Diagnostic command (`argv` list, full id). Returns the exec id. |
 | `rerun` | After repairing a diagnosable setup or readiness failure: rerun `stage` (`failure.rerun_stage`) in place, then `wait` `"ready"`. |
 | `status` | Provider state and runtime status: `phases` with durations, `app` readiness, `failure`, `rerun`, `disk` per device (`null` when unknown). |

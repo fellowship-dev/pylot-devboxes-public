@@ -14,6 +14,7 @@ export const RUNTIME_ROUTES = {
   prompt: "/v1/prompt",
   renewAuth: "/v1/native-auth/renew",
   turns: "/v1/turns",
+  turnSnapshot: "/v1/turn-snapshot",
   turn: (id: string) => `/v1/turns/${encodeURIComponent(id)}`,
   /** Server-Sent Events, see TurnStream below. */
   events: (id: string) => `/v1/turns/${encodeURIComponent(id)}/events`,

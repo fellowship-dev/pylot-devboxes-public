@@ -1,7 +1,5 @@
 import { setTimeout as sleep } from "node:timers/promises";
-import { validAccount, validTurnId, validWindow } from "./usage.mjs";
-
-const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+import { boundedText, SNAPSHOT_LIMIT, turnSnapshot, uuidPattern, validUsageGap, validAccount, validTurnId, validWindow } from "./usage.mjs";
 
 function publicBuild(row, recipe, expectedId) {
   if (!row || row.recipe !== recipe || !uuidPattern.test(row.buildId) || (expectedId && row.buildId !== expectedId) ||
@@ -140,7 +138,8 @@ export class CloudflareProvider {
           signal: AbortSignal.timeout(20_000),
         });
         // Read here, so that a connection lost after the headers counts as lost.
-        const text = await answer.text();
+        const text = route === "stopped-turns" ? await boundedText(answer, SNAPSHOT_LIMIT) : await answer.text();
+        if (text === undefined) throw new Error("Turn snapshot too large");
         return { ok: answer.ok, status: answer.status, json: async () => JSON.parse(text) };
       }, { tries: repeatable ? 3 : 1, read: !payload, pause: this.#pause });
     } catch (error) {
@@ -159,6 +158,13 @@ export class CloudflareProvider {
     if (response.status === 404 && ALWAYS_SERVED.has(route)) {
       throw Object.assign(new Error("The Worker did not accept this operator token, or the origin is wrong. Check the origin in the profile, and that the token in " +
         (this.#bindingsFile ?? "the bindings file") + " is bound on the Worker."), { refused: true });
+    }
+    const action = route.split("?", 1)[0];
+    if (action === "stopped-turns" || action === "usage" || action === "status") {
+      if (!response.ok) throw new Error("Cloudflare " + action + " returned HTTP " + response.status);
+      const result = await response.json().catch(() => null);
+      if (!result || typeof result !== "object") throw new Error("Invalid Cloudflare response");
+      return result;
     }
     if (response.status === 409) {
       const { error } = await response.json().catch(() => ({}));
@@ -259,6 +265,7 @@ export class CloudflareProvider {
         result.namespace !== "pylot-cloudflare" || result.region !== "global" || result.since !== since || result.until !== until) {
       throw new Error("Unexpected Cloudflare usage scope");
     }
+    if (!Array.isArray(result.gaps) || !result.gaps.every(validUsageGap)) throw new Error("Invalid Cloudflare usage gaps");
     return result;
   }
 
@@ -343,6 +350,11 @@ export class CloudflareProvider {
     if (!result) throw new Error("Check devbox availability and upgrade the Worker for keyed submissions");
     if (!validTurnId(result.turnId)) throw new Error("Invalid turn receipt");
     return result.turnId;
+  }
+
+  async stoppedTurns(id) {
+    const result = await this.#control("stopped-turns", { id }, { allowMissing: true, repeatable: true });
+    if (result?.contentFree === true) return turnSnapshot(id, result);
   }
 
   async inferenceReceipt(id) {

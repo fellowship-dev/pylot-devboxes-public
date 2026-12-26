@@ -13,6 +13,7 @@ import { operatorAccess } from "./operators.mjs";
 import { CloudflareProvider, DEFAULT_WAIT_SECONDS, protectForward } from "./provider.mjs";
 import { checkDest, parsePull, pull } from "./pull.mjs";
 import { pack, parsePush, push } from "./push.mjs";
+import { abortPhases, abortReasons, endReasons, uuidPattern } from "./usage.mjs";
 import { skillExport } from "./skills.mjs";
 
 // When a host has several addresses, Node 22 and 24 give each one but the last 250 ms to
@@ -78,8 +79,8 @@ const usage = `pylot-cloudflare devbox <command>
                              Ask the runtime to abort a turn. REASON is kept with
                              the turn and in usage --turns: caller_cancel,
                              superseded, client_timeout, operator_stop or other
-  turns <id>                 List runtime turn summaries as JSON. They end
-                             with the box. usage --turns outlives it
+  turns <id>                 List runtime turns. After down, read a content-free
+                             snapshot for up to 24 hours when available
   submit-exec <id> <seconds> -- <argv...>  Start a tracked command and print its turn ID
   exec <id> -- <argv...>     Run a command in a Pylot runtime and wait. It is
                              stopped after 60 seconds, and what it left in the
@@ -141,14 +142,19 @@ async function openProvider(operator = false) {
 
 async function resolve(provider, input) {
   if (!/^[0-9a-f-]{6,36}$/.test(input ?? "")) throw new Error("Enter a devbox ID or prefix");
+  const checked = box => {
+    if (typeof box?.id !== "string" || !uuidPattern.test(box.id) || !box.id.startsWith(input) ||
+        (box.endReason !== undefined && !endReasons.includes(box.endReason))) throw new Error("Invalid Cloudflare devbox status");
+    return box;
+  };
   if (input.length === 36) {
     const box = await provider.get(input);
-    if (box) return box;
+    if (box) return checked(box);
     throw new Error("No Cloudflare devbox matches that ID");
   }
-  const matches = (await provider.list({ all: true })).filter(({ id }) => id.startsWith(input));
+  const matches = (await provider.list({ all: true })).filter(box => typeof box?.id === "string" && box.id.startsWith(input));
   if (matches.length !== 1) throw new Error(matches.length ? "Devbox ID prefix is ambiguous" : "No Cloudflare devbox matches that ID");
-  return matches[0];
+  return checked(matches[0]);
 }
 
 async function forward(config, provider, box, port) {
@@ -231,17 +237,26 @@ async function runTurn(config, provider, box, command, args) {
   }
   if (command === "cancel") {
     const [, , reason] = args; // After "--reason".
-    let turn = await client.abort(args[0], reason), ended;
+    const { turnId, status } = await client.abort(args[0], reason);
+    const statuses = ["queued", "running", "done", "failed", "aborted"];
+    if (turnId !== args[0] || typeof turnId !== "string" || !uuidPattern.test(turnId) || !statuses.includes(status)) throw new Error("Invalid cancellation receipt");
+    const turn = { turnId, status };
+    let ended = false;
     // The runtime answers before the turn has ended. The stop was accepted, so a
     // status that cannot be read is no failure.
     for (const until = Date.now() + 10_000; ["queued", "running"].includes(turn.status) && Date.now() < until;) {
       await sleep(500);
       const seen = await Promise.race([client.turn(args[0]).catch(() => {}), sleep(2000)]);
-      if (seen) turn = { ...turn, status: seen.status };
-      if (seen?.status === "aborted") ended = seen;
+      if (seen?.id !== turnId || !statuses.includes(seen.status)) continue;
+      turn.status = seen.status;
+      if (seen.status === "aborted") {
+        ended = true;
+        if (abortReasons.includes(seen.abortReason)) turn.abortReason = seen.abortReason;
+        if (abortPhases.includes(seen.abortPhase)) turn.abortPhase = seen.abortPhase;
+      }
     }
     if (["queued", "running"].includes(turn.status)) console.error("The turn was asked to stop and has not ended yet.");
-    if (reason && ended && !ended.abortReason) console.error("The box did not record the reason: its runtime is older than cancel reasons.");
+    if (reason && ended && !turn.abortReason) console.error("The box did not record the reason: its runtime is older than cancel reasons.");
     process.stdout.write(JSON.stringify(turn) + "\n", () => process.exit()); // A read may still be open.
     return;
   }
@@ -637,8 +652,10 @@ async function main([group, command, ...args]) {
     return;
   }
   if (command === "turns" && boxes[0].state === "terminated") {
+    const snapshot = await provider.stoppedTurns(boxes[0].id);
+    if (snapshot) return console.log(JSON.stringify(snapshot));
     throw new Error("The Cloudflare devbox " + boxes[0].id + " has stopped" + (boxes[0].endReason ? " (" + boxes[0].endReason + ")" : "") +
-      ", so its turn summaries are gone. If the Worker keeps usage, read its model turns, without their text, with: " +
+      ", and no turn snapshot is available. If the Worker keeps usage, read its model turns, without their text, with: " +
       "pylot-cloudflare devbox usage --turns --account ALIAS --since ISO --until ISO --json");
   }
   if (boxes[0].state === "booting") console.error("Waiting for " + boxes[0].id + " to finish booting");

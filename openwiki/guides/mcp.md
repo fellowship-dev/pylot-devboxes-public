@@ -20,7 +20,7 @@ Client guides: [Codex](mcp-codex.md) · [Claude Code](mcp-claude-code.md).
 
 ```sh
 prefix="$HOME/.local/share/pylot-mcp"
-npm install -g --prefix "$prefix" https://github.com/fellowship-dev/pylot-devboxes/releases/download/v2.20.0/pylot-cli-2.20.0.tgz
+npm install -g --prefix "$prefix" https://github.com/fellowship-dev/pylot-devboxes/releases/download/v2.21.0/pylot-cli-2.21.0.tgz
 export PATH="$prefix/bin:$PATH"
 pylot mcp install codex --dry-run        # shows what would change; writes nothing
 pylot mcp install codex                  # or: claude-code
@@ -90,7 +90,7 @@ Doctor checks the registration, not the client's user interface. After restartin
 | `status`, `ls`, `logs` | One devbox's state and runtime status; all devboxes; recent runtime log lines. |
 | `exec` | Runs a diagnostic command beside the agent. Diagnostics only: it shares the agent's user. |
 | `rerun` | After a setup or readiness failure the agent repaired, reruns that stage in place (no rebuild); then `wait` on `"ready"`. |
-| `abort` | Stops the running turn, or the turn, operator exec or auth-renew turn given by id, and waits until it has stopped. The Codex registration runs it without asking. `install` writes no approval for it in Claude Code: allow it yourself, see [Permissions](mcp-claude-code.md#permissions). |
+| `abort` | Optional `reason` takes `caller_cancel`, `superseded`, `client_timeout`, `operator_stop` or `other`. Stops the running turn, or the turn, operator exec or auth-renew turn given by id, and waits until it has stopped. The Codex registration runs it without asking. `install` writes no approval for it in Claude Code: allow it yourself, see [Permissions](mcp-claude-code.md#permissions). |
 | `suspend`, `resume`, `persist` | Pause and wake a devbox; checkpoint its work to `devbox/<id>` and the session archive. Suspending does not abort a running turn: it finishes after `resume`. |
 | `down` | Terminates, checkpointing first when there is unsaved work. |
 | `wake_check` | Tests how this session learns that a turn ended. No devbox, no AWS. |

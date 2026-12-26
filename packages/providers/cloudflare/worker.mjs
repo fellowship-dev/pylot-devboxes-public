@@ -2,7 +2,7 @@ import { handleInference, inferenceReceipt } from "./inference.mjs";
 import { DurableObject } from "cloudflare:workers";
 import { recipeBindings, recipeInstance, recipeLease, workerConfig } from "./recipes.mjs";
 import { SkillLedger, SKILL_BODY_LIMIT, skillRecords, validSkillPage, skillCaptureEnabled } from "./skills.mjs";
-import { UsageLedger, normalizeTurn, validAccount, validTurnId, validWindow } from "./usage.mjs";
+import { boundedText, SNAPSHOT_LIMIT, turnSnapshot, uuidPattern as UUID, endReasons, UsageLedger, normalizeTurn, validAccount, validTurnId, validWindow } from "./usage.mjs";
 
 import { BoxLedger } from "./boxes.mjs";
 import { inputs, operation, reserved, resolveBuild, tick } from "./bakes.mjs";
@@ -23,7 +23,7 @@ function ponyBoot(recipe) {
 ].join("\n");
 }
 // The release this Worker ships in. recipes.test.mjs compares it with packages/cli/package.json.
-const RELEASE_VERSION = "2.20.0";
+const RELEASE_VERSION = "2.21.0";
 const PYLOT_VERSION = "2.8.0";
 const CLAUDE_VERSION = "2.1.296";
 const RUNTIME_CHECK = { port: 8080, check: "/v1/status", source: "pylot-cli@" + PYLOT_VERSION };
@@ -102,7 +102,6 @@ export function runtimeBoot(digest, rootSetup, profile, browser) {
 
 }
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const CONTROL = "/__devbox/";
 const BROKER = "/__broker/";
 const TOKEN_BINDING = "CLAUDE_DEVBOX_OAUTH";
@@ -111,9 +110,6 @@ const TURN = /^\/v1\/turns\/[a-z0-9_-]+(?:\/(?:events|abort))?$/i;
 const token = () => Array.from(crypto.getRandomValues(new Uint8Array(32)), (octet) => octet.toString(16).padStart(2, "0")).join("");
 const json = (body, status = 200) => Response.json(body, { status, headers: { "cache-control": "no-store" } });
 const missing = () => new Response(null, { status: 404 });
-// Why a box stopped. Rows stopped by an earlier Worker have no reason.
-const END_REASONS = ["operator_stop", "lease_expired", "container_exited", "start_failed"];
-
 function claudeCredential(env) {
   // Terminal selection can insert display line wraps when copying a setup token.
   const value = env[TOKEN_BINDING]?.replace(/\s+/g, "");
@@ -287,7 +283,7 @@ export class DevboxRegistry extends DurableObject {
       if (action === "rejected") return ledger.rejected(args[0]);
       if (action === "accepted") return ledger.accepted(args[0], args[1]);
       if (action === "report") return ledger.report(args[0]);
-      if (action === "stop") return ledger.stop(args[0], now);
+      if (action === "stop") return ledger.stop(args[0], now, args[1]);
       if (action === "read") return ledger.read(args[0], now);
       throw new Error("Unknown usage operation");
     });
@@ -334,13 +330,21 @@ export class DevboxRegistry extends DurableObject {
 
   // The first stop sets the time and the reason. Later stops change neither.
   // `failure` is the boot stage of a container that exited before it was ready.
-  async stop(id, reason, failure) {
+  async stop(id, reason, failure, snapshot) {
     const row = this.boxes().find(id);
     if (!row || row.stoppedAt) return;
     row.stoppedAt = new Date().toISOString();
-    if (END_REASONS.includes(reason)) row.endReason = reason;
+    if (endReasons.includes(reason)) row.endReason = reason;
     if (failure && !row.readyAt) row.failure = failure;
-    this.boxes().save(row);
+    const boxes = this.boxes();
+    this.ctx.storage.transactionSync(() => {
+      boxes.save(row);
+      if (snapshot) boxes.saveTurns(id, snapshot, Date.now());
+    });
+  }
+
+  async stoppedTurns(id) {
+    return this.boxes().stoppedTurns(id, Date.now());
   }
 
   async find(id) { return this.boxes().find(id); }
@@ -537,20 +541,9 @@ export class PonyDevbox extends DurableObject {
       if (Number(request.headers.get("content-length")) > SKILL_BODY_LIMIT) return json({ error: "Skill report too large" }, 413);
       let body;
       try {
-        const reader = request.body?.getReader();
-        const decoder = new TextDecoder();
-        let length = 0, text = "";
-        for (;;) {
-          const chunk = await reader?.read();
-          if (!chunk || chunk.done) break;
-          length += chunk.value.byteLength;
-          if (length > SKILL_BODY_LIMIT) {
-            await reader.cancel().catch(() => {});
-            return json({ error: "Skill report too large" }, 413);
-          }
-          text += decoder.decode(chunk.value, { stream: true });
-        }
-        body = JSON.parse(text + decoder.decode());
+        const text = await boundedText(request, SKILL_BODY_LIMIT);
+        if (text === undefined) return json({ error: "Skill report too large" }, 413);
+        body = JSON.parse(text);
       } catch {
         return json({ error: "Invalid skill report" }, 400);
       }
@@ -701,18 +694,43 @@ export class PonyDevbox extends DurableObject {
     return cause;
   }
 
+  // Only a live runtime can supply a final list. A failed read (including
+  // a runtime without this route) must never prevent shutdown.
+  async captureTurns(data) {
+    if (!data?.access?.runtime || !this.ctx.container.running) return;
+    try {
+      const response = await this.ctx.container.getTcpPort(RUNTIME_CHECK.port).fetch("http://container/v1/turn-snapshot", {
+        headers: { authorization: "Bearer " + data.access.runtime }, redirect: "error", signal: AbortSignal.timeout(2000),
+      });
+      if (!response.ok) return;
+      const text = await boundedText(response, SNAPSHOT_LIMIT);
+      if (text) return turnSnapshot(data.record.id, JSON.parse(text));
+    } catch {
+      return;
+    }
+  }
+
   async stopInstance(reason) {
     const cause = await this.endCause(reason);
-    if (this.ctx.container.running) await this.ctx.container.destroy("Pylot devbox stopped");
+    const data = await this.ctx.storage.get("record");
+    const snapshot = cause === "operator_stop" || cause === "lease_expired" ? await this.captureTurns(data) : undefined;
+    if (this.ctx.container.running) {
+      await this.ctx.container.destroy("Pylot devbox stopped");
+      // A late observation of an already-dead box also displays lease_expired
+      // in status. Only a lease alarm that stopped a live box proves it.
+      if (cause === "lease_expired") await this.ctx.storage.put("leaseStopObserved", true);
+    }
     if (cause) await this.ctx.storage.put("endReason", cause);
     await this.ctx.storage.put("stopped", true);
     await this.ctx.storage.delete("githubToken");
-    const data = await this.ctx.storage.get("record");
     if (data) {
       await this.ctx.storage.put("record", { record: data.record, recipe: data.recipe });
       await inventory(this.env).stop(data.record.id, cause,
-        cause === "container_exited" ? await this.ctx.storage.get("bootExit") : undefined);
-      if (agentProfile(data.recipe.profile)) await inventory(this.env).usage("stop", data.record.id);
+        cause === "container_exited" ? await this.ctx.storage.get("bootExit") : undefined, snapshot);
+      if (agentProfile(data.recipe.profile)) {
+        const observed = cause !== "lease_expired" || await this.ctx.storage.get("leaseStopObserved");
+        await inventory(this.env).usage("stop", data.record.id, observed ? cause : undefined);
+      }
     }
   }
 
@@ -807,7 +825,11 @@ export default {
       }
       if (request.method !== "POST") return missing();
       const payload = await request.json().catch(() => null);
-      if (!UUID.test(payload?.id ?? "")) return json({ error: "invalid devbox ID" }, 400);
+      if (typeof payload?.id !== "string" || !UUID.test(payload.id)) return json({ error: "invalid devbox ID" }, 400);
+      if (url.pathname === CONTROL + "stopped-turns") {
+        const snapshot = await registry.stoppedTurns(payload.id);
+        return snapshot ? json(snapshot) : missing();
+      }
       const stub = env.PONY.getByName(payload.id);
       // A dedicated route makes keyed submissions fail closed on older Workers.
       if (url.pathname === CONTROL + "submit") {

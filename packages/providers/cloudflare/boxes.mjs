@@ -16,6 +16,8 @@ export class BoxLedger {
       seq INTEGER PRIMARY KEY, id TEXT UNIQUE, expires TEXT, stopped TEXT, payload TEXT)`);
     sql.exec("CREATE INDEX IF NOT EXISTS boxes_end ON boxes(COALESCE(stopped,expires))");
     sql.exec("CREATE INDEX IF NOT EXISTS boxes_open ON boxes(seq) WHERE stopped IS NULL");
+    sql.exec("CREATE TABLE IF NOT EXISTS stopped_turns (id TEXT PRIMARY KEY, expires INTEGER, payload TEXT)");
+    sql.exec("CREATE INDEX IF NOT EXISTS stopped_expiry ON stopped_turns(expires)");
     sql.exec("CREATE TABLE IF NOT EXISTS boxes_moved (singleton INTEGER PRIMARY KEY)");
     if ([...sql.exec("SELECT 1 FROM boxes_moved")].length) return;
     for (const row of earlierList().toReversed()) this.save(row);
@@ -40,5 +42,18 @@ export class BoxLedger {
     row.id, row.expiresAt, row.stoppedAt ?? null, JSON.stringify(row));
   }
 
-  prune(now) { this.sql.exec("DELETE FROM boxes WHERE COALESCE(stopped,expires)<?", instant(now - RETENTION_MS)); }
+  // Keep snapshots out of status, list and the box record sent to a guest.
+  saveTurns(id, snapshot, now) {
+    this.sql.exec("INSERT OR IGNORE INTO stopped_turns VALUES (?,?,?)", id, now + 86400000, JSON.stringify(snapshot));
+  }
+
+  stoppedTurns(id, now) {
+    const [row] = this.sql.exec("SELECT payload FROM stopped_turns WHERE id=? AND expires>?", id, now);
+    return row && JSON.parse(row.payload);
+  }
+
+  prune(now) {
+    this.sql.exec("DELETE FROM boxes WHERE COALESCE(stopped,expires)<?", instant(now - RETENTION_MS));
+    this.sql.exec("DELETE FROM stopped_turns WHERE expires<=?", now);
+  }
 }
