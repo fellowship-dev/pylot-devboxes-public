@@ -4,7 +4,7 @@
 import { execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { parseArgs } from "node:util";
 import { gzipSync } from "node:zlib";
 import { PRIVATE_NAMES } from "./guest.mjs";
@@ -82,21 +82,28 @@ function worktree(directory) {
 
 const namesIn = directory => readdirSync(directory, "buffer").map(name => text(name));
 
-// Every private name below a directory outside git, before any file is read, so
-// that one refusal is enough to correct SOURCE.
+const isPrivate = name => PRIVATE_NAMES.test(name) && !HARMLESS.test(name);
+const gitAdvice = "Or use a git repository after checking tracked and untracked files with git status --short --untracked-files=all and git ls-files.";
+
+// Check the resolved directory itself before walking its contents outside git.
 function refusePrivate(root) {
+  const name = basename(root);
+  if (isPrivate(name)) {
+    throw new Error("SOURCE is a directory outside git named " + JSON.stringify(name) +
+      ", which may be private. Use a different directory. " + gitAdvice);
+  }
   const found = [];
   (function look(below) {
     for (const name of namesIn(join(root, below))) {
       const path = join(below, name);
-      if (PRIVATE_NAMES.test(name) && !HARMLESS.test(name)) found.push(path);
+      if (isPrivate(name)) found.push(path);
       else if (lstatSync(join(root, path)).isDirectory()) look(path);
     }
   })("");
   if (!found.length) return;
   const more = found.length - NAMED;
   throw new Error("SOURCE is not in a git repository and holds " + found.sort().slice(0, NAMED).map(path => JSON.stringify(path)).join(", ") +
-    (more > 0 ? " and " + more + " more" : "") + ", which may be private. Push a directory without " + (found.length > 1 ? "them" : "it"));
+    (more > 0 ? " and " + more + " more" : "") + ", which may be private. Use a directory without " + (found.length > 1 ? "them" : "it") + ". " + gitAdvice);
 }
 
 function tooLarge(bytes) {

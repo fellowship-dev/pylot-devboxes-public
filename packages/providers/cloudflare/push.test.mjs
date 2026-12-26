@@ -303,7 +303,7 @@ test("a directory outside git is sent whole, and refused when it holds private n
   for (const name of [".env", ".env.local", ".env.enc", ".env.production", ".env.example.local", ".ssh/key", ".git/config", ".aws/config", ".netrc"]) {
     const holder = write(fresh("source"), { "a.txt": "a\n", ["sub/" + name]: "private\n" });
     const { stderr } = sentNothing(refused(push(holder, "copy"), /not in a git repository and holds "sub\/\.\w+.*may be private/));
-    assert.ok(stderr.includes(JSON.stringify("sub/" + name.split("/")[0]) + ", which may be private. Push a directory without it"), stderr);
+    assert.ok(stderr.includes(JSON.stringify("sub/" + name.split("/")[0]) + ", which may be private. Use a directory without it"), stderr);
   }
   // A worktree whose repository is gone still has ignored files, so it is not
   // a directory outside git. The words of git's error depend on its version.
@@ -314,7 +314,7 @@ test("a directory outside git is sent whole, and refused when it holds private n
 test("one refusal outside git names every private file, up to a limit", () => {
   const holder = write(fresh("source"), { "a.txt": "a\n", "back/.env.enc": "private\n", "front/deep/.env.local": "private\n", "front/.env.local.example": "KEY=\n" });
   const two = sentNothing(refused(push(holder, "copy"), /may be private/));
-  assert.ok(two.stderr.includes('holds "back/.env.enc", "front/deep/.env.local", which may be private. Push a directory without them'), two.stderr);
+  assert.ok(two.stderr.includes('holds "back/.env.enc", "front/deep/.env.local", which may be private. Use a directory without them'), two.stderr);
   // Too large as well: the names still come first.
   writeFileSync(join(holder, "0.bin"), "");
   truncateSync(join(holder, "0.bin"), 101 * 1024 * 1024);
@@ -812,7 +812,7 @@ test("a directory outside git is refused for every name the guest protects, in a
     await t.test(name, () => {
       const holder = write(fresh("source"), { "a.txt": "a\n", ["sub/" + name]: "private\n" });
       const { stderr } = sentNothing(refused(push(holder, "copy"), /may be private/));
-      assert.ok(stderr.includes("holds " + JSON.stringify("sub/" + name.split("/")[0]) + ", which may be private. Push a directory without it"), stderr);
+      assert.ok(stderr.includes("holds " + JSON.stringify("sub/" + name.split("/")[0]) + ", which may be private. Use a directory without it"), stderr);
     });
   }
   const mixed = write(fresh("source"), { "id_rsa": "private\n", "sub/.env": "private\n", "sub/.npmrc": "private\n", "sub/.env.example": "KEY=\n" });
@@ -826,8 +826,29 @@ test("a directory outside git is refused for every name the guest protects, in a
   assert.deepEqual(snapshot(join(guest, "copy")), snapshot(source));
 });
 
+test("private sources outside git stop push and run before transfer", async t => {
+  for (const name of ["id_ecdsa", ".pypirc", ".DOCKER/config.json", ".kube/config", ".envrc"]) {
+    await t.test(name, () => {
+      const source = write(fresh("source"), { [name]: "synthetic" });
+      sentNothing(refused(push(source, "copy"), /may be private/));
+      assert.deepEqual(refused(runInBox(source, ["true"]), /git status --short --untracked-files=all and git ls-files/).calls, []);
+      assert.equal(push(join(source, name), "copy").status, 0);
+    });
+  }
+  for (const name of [".aws", ".CODEX", ".docker", ".kube"]) {
+    await t.test("root " + name, () => {
+      const parent = write(fresh("source"), { [name + "/config"]: "synthetic" });
+      const source = join(parent, name);
+      sentNothing(refused(push(source, "copy"), /directory outside git named/));
+      assert.deepEqual(refused(runInBox(source, ["true"]), /git status --short --untracked-files=all and git ls-files/).calls, []);
+      symlinkSync(source, join(parent, "alias"));
+      sentNothing(refused(push(join(parent, "alias"), "copy"), /directory outside git named/));
+    });
+  }
+});
+
 test("inside git only the ignore rules decide, and a private file named as SOURCE is sent", () => {
-  const source = write(fresh("source"), { ".gitignore": "id_rsa\n", ".npmrc": "registry=https://registry.example/\n", ".ENV": "tracked\n", "id_rsa": "private\n" });
+  const source = write(fresh("source"), { ".gitignore": "id_rsa\n", ".npmrc": "registry=https://registry.example/\n", ".ENV": "tracked\n", ".kube/config": "tracked\n", "id_rsa": "private\n" });
   git(source, "init", "-q");
   git(source, "add", "-A");
   write(source, { "credentials.json": "untracked\n" });

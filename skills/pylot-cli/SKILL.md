@@ -2,7 +2,7 @@
 name: pylot-cli
 description: Operate self-hosted devboxes with pylot-cli on either route. On AWS Lambda MicroVMs, use the pylot MCP tools when the host has them and the `pylot devbox` CLI otherwise. On Cloudflare Containers, use `pylot devbox --provider cloudflare`, which is a different command set and copies local files into a box with `push`. Use to build an image, boot a devbox, prompt the coding agent inside it, read results and logs, browse an app port, open a PR, and suspend, resume or tear it down. For writing or fixing an AWS recipe, use the devbox-recipe skill.
 metadata:
-  version: 2.19.0
+  version: 2.20.0
 ---
 
 # pylot-cli: operating devboxes
@@ -143,8 +143,11 @@ pylot devbox --provider cloudflare status "$id" --json        # proof: "state": 
   `down` it yourself. In every other case the box is stopped.
 - **Your local files in the box: `push ID SOURCE DEST`** (a client at
   2.12.0 or newer). Do not pack and encode files into `exec` arguments yourself. From a
-  git repository it sends tracked and untracked files and leaves ignored ones
-  out; `--ref REF` sends a commit instead. `--commit` makes DEST a git
+  git repository it sends tracked and non-ignored untracked files.
+  Outside git, 2.20.0 checks the directory itself and its contents for
+  private names, including `.kube` and `.envrc`, for both `push` and `run`.
+  A file explicitly named for `push` bypasses that check.
+  For a git directory, `--ref REF` sends a commit instead. `--commit` makes DEST a git
   repository, for tools that need one. DEST names the copy itself, is relative
   to the checkout and must not exist. After you edit a file, `push ID FILE DEST --replace`
   updates that one file in place (2.14.0 or newer). For a new version of a
