@@ -23,7 +23,7 @@ function ponyBoot(recipe) {
 ].join("\n");
 }
 // The release this Worker ships in. recipes.test.mjs compares it with packages/cli/package.json.
-const RELEASE_VERSION = "2.21.0";
+const RELEASE_VERSION = "2.22.0";
 const PYLOT_VERSION = "2.8.0";
 const CLAUDE_VERSION = "2.1.296";
 const RUNTIME_CHECK = { port: 8080, check: "/v1/status", source: "pylot-cli@" + PYLOT_VERSION };
@@ -700,7 +700,7 @@ export class PonyDevbox extends DurableObject {
     if (!data?.access?.runtime || !this.ctx.container.running) return;
     try {
       const response = await this.ctx.container.getTcpPort(RUNTIME_CHECK.port).fetch("http://container/v1/turn-snapshot", {
-        headers: { authorization: "Bearer " + data.access.runtime }, redirect: "error", signal: AbortSignal.timeout(2000),
+        headers: { authorization: "Bearer " + data.access.runtime }, redirect: "manual", signal: AbortSignal.timeout(2000),
       });
       if (!response.ok) return;
       const text = await boundedText(response, SNAPSHOT_LIMIT);

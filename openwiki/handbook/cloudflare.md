@@ -136,7 +136,7 @@ only the person can do: an agent stops there, says what to do and waits.
 
    ```bash
    prefix="$HOME/.local/share/pylot-preview" &&
-   npm install --global --prefix "$prefix" https://github.com/fellowship-dev/pylot-devboxes/releases/download/v2.21.0/pylot-cli-2.21.0.tgz &&
+   npm install --global --prefix "$prefix" https://github.com/fellowship-dev/pylot-devboxes/releases/download/v2.22.0/pylot-cli-2.22.0.tgz &&
    export PATH="$HOME/.local/bin:$prefix/bin:$PATH" &&
    export PYLOT_UPSTREAM="$prefix/bin/pylot" &&
    cd "$prefix/lib/node_modules/pylot-cli/cloudflare" &&
@@ -515,15 +515,16 @@ pylot devbox --provider cloudflare exec "$id" -- sh -c 'cd /workspace/mine && np
   [pylot-cli skill](../../skills/pylot-cli/SKILL.md) has the command.
 - **DEST** is the name the copy gets, not a directory to put it in. A relative
   one starts at the recipe's checkout, `/workspace/<repository>`. It must not
-  exist. To send a new version of a directory, use another DEST or remove the
-  old one first with `exec`.
+  exist. To send a new version of a directory, choose a new DEST, such as
+  `src-next` if `src` already exists.
 - **`--replace`** (a client at 2.14.0 or newer) updates one file that is
   already in the box, or creates it: SOURCE must be a single file. DEST is the
   old file or the complete new one at every moment, and gets SOURCE's
   executable bit, not its own old mode or owner. A directory or a link at DEST
   is left alone.
 - **Limits.** 100 MiB of files and 20 MiB compressed. A larger source, or a
-  lease about to end, is refused before anything is sent.
+  lease about to end, is refused before anything is sent. For a large tree,
+  push smaller subdirectories separately, each to a new destination.
 - **Failure.** DEST appears only after the size and SHA-256 of what arrived
   match, so a failed or interrupted push leaves no part of it, exits 1 and
   removes its temporary files. The error says when it could not confirm that.
@@ -693,7 +694,10 @@ pylot devbox --provider cloudflare wait "$id" "$turn"
 pylot devbox --provider cloudflare down "$id"
 ```
 
-An interrupted client can list `turns` before submitting more work. Use
+`wait` follows output from the start until the turn ends or the lease expires.
+It has no `--timeout` option. Ctrl-C stops the client and leaves the turn running.
+Find its ID with `pylot devbox --provider cloudflare turns "$id"` and run the
+same `wait` command again to reconnect. Use
 `cancel` to stop a tracked command. The ordinary `exec` default stays at
 60 seconds. Neither mode extends the box lifetime.
 

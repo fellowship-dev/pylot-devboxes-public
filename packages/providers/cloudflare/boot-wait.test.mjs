@@ -390,6 +390,14 @@ test("up with a refused token says so and claims no box", () => {
   }
 });
 
+test("wait explains unsupported timeouts before contacting a box", () => {
+  for (const args of [[id, "one", "--timeout", "5"], [id, "--timeout=5"], ["--timeout", "5"]]) {
+    const result = run({}, ["wait", ...args]);
+    assert.deepEqual([result.status, result.stdout, result.calls], [1, "", [""]]);
+    assert.match(result.stderr, /wait does not accept --timeout.*wait <id> <turn-id>.*turn ends or the lease expires/);
+  }
+});
+
 test("turns on a stopped box says so and names the usage export", () => {
   for (const [state, words] of [[{ endReason: "lease_expired" }, / has stopped \(lease_expired\), .* devbox usage --turns /],
     [{}, / has stopped, .* devbox usage --turns /]]) {

@@ -65,7 +65,8 @@ const usage = `pylot-cloudflare devbox <command>
                              In a git repository, ignored files are left out.
                              --ref sends the files of a commit instead. --commit
                              makes DEST a git repository with one commit. Limit:
-                             100 MiB of files, 20 MiB compressed
+                             100 MiB of files, 20 MiB compressed. Push smaller
+                             sources to separate destinations if needed.
   pull <id> SOURCE DEST [--replace]
                              Copy a file or a directory out of the devbox,
                              ignored files included and .git left out. A
@@ -86,7 +87,8 @@ const usage = `pylot-cloudflare devbox <command>
                              stopped after 60 seconds, and what it left in the
                              background ends with it. For a longer command use
                              submit-exec, then wait
-  wait <id> <turn-id>        Reattach to a runtime turn
+  wait <id> <turn-id>        Follow a turn until it ends or the lease expires.
+                             No --timeout. Use turns <id> to find the turn ID.
   inference-receipt <full-id>  Read grant state and reserved requests and output tokens
   revoke-inference <id>      Revoke a scoped model grant without stopping the box
   down <id>                  Stop this exact devbox and verify shutdown
@@ -580,6 +582,9 @@ async function main([group, command, ...args]) {
   const pushArgs = command === "push" ? parsePush(args) : undefined;
   const pullArgs = command === "pull" ? parsePull(args) : undefined;
   const runArgs = command === "run" ? parseRun(args) : undefined;
+  if (command === "wait" && args.some(arg => arg === "--timeout" || arg.startsWith("--timeout="))) {
+    throw new Error("wait does not accept --timeout. Use pylot devbox --provider cloudflare wait <id> <turn-id> to follow output until the turn ends or the lease expires. Find the turn ID with pylot devbox --provider cloudflare turns <id>");
+  }
   const lengths = { ls: 0, recipes: 0, version: 0, status: 1, forward: 2, down: 1, "revoke-inference": 1, "inference-receipt": 1, wait: 2, turns: 1 };
   const valid = ["prompt", "submit"].includes(command) ? args.length >= 2
     : command === "submit-once" ? args.length >= 3
